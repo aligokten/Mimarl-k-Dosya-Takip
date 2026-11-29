@@ -18,12 +18,26 @@ service firebase.storage {
         firestore.exists(/databases/(default)/documents/offices/$(officeId)/members/$(request.auth.uid));
     }
 
+    // Firestore kurallarındaki trialExpired ile aynı.
+    function trialExpired(office) {
+      let until = office.get('accessUntil', '');
+      return office.get('plan', '') == 'TRIAL' &&
+        until is string &&
+        until.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        request.time >= timestamp.date(
+          int(until.split('-')[0]),
+          int(until.split('-')[1]),
+          int(until.split('-')[2])
+        ) + duration.value(1, 'd');
+    }
+
     // Firestore kurallarındaki isOfficeActive ile aynı.
     function isOfficeActive(officeId) {
       let office = firestore.get(officePath(officeId)).data;
-      return office.get('accessStatus', null) == null ||
+      return !trialExpired(office) && (
+        office.get('accessStatus', null) == null ||
         office.get('accessStatus', '') in ['', 'ACTIVE', 'TRIAL'] ||
-        office.get('subscriptionStatus', '') in ['ACTIVE', 'TRIAL'];
+        office.get('subscriptionStatus', '') in ['ACTIVE', 'TRIAL']);
     }
 
     function hasOfficeAccess(officeId) {
@@ -64,16 +78,14 @@ service firebase.storage {
       allow update: if false;
     }
 
-    // Eski yollar. Yeni yükleme kapalı; mevcut dosyalar okunabilir ve
-    // (mevzuat kaydı silinirken) silinebilir. Yeni mevzuat PDF'leri Google
-    // Drive'a, sohbet dosyaları ofis yoluna yüklenir.
+    // Eski yollar (ofis bazlı değil): tamamen kapalı. Eski kayıtlardaki
+    // indirme bağlantıları (token'lı URL) kurallardan bağımsız çalışmaya devam
+    // eder; yeni mevzuat PDF'leri Drive'a, sohbet dosyaları ofis yoluna gider.
     match /mevzuat/{allPaths=**} {
-      allow read, delete: if signedIn();
-      allow create, update: if false;
+      allow read, write: if false;
     }
     match /chat/{allPaths=**} {
-      allow read, delete: if signedIn();
-      allow create, update: if false;
+      allow read, write: if false;
     }
   }
 }

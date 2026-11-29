@@ -6,6 +6,7 @@ import { addDocTemplate, useApp } from "../data";
 import { cardCls, primaryBtnCls, secondaryBtnCls } from "../ui";
 import { PrinterIcon, TrashIcon } from "../components/icons";
 import { buildProjectTokens, buildVekilTokens } from "../templateTokens";
+import { sanitizeTemplateHtml } from "../sanitizeHtml";
 import {
   applyDilekceLayout,
   applyTokens,
@@ -41,7 +42,7 @@ export default function TemplateEditor() {
   useEffect(() => {
     if (!sheetRef.current || !template) return;
     const draft = localStorage.getItem(draftKey);
-    sheetRef.current.innerHTML = draft ?? template.body;
+    sheetRef.current.innerHTML = sanitizeTemplateHtml(draft ?? template.body);
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -124,7 +125,7 @@ export default function TemplateEditor() {
       `${template?.title ?? "Şablon"} (Kopya)`
     );
     if (!title?.trim()) return;
-    await addDocTemplate({ title: title.trim(), body: sheetRef.current.innerHTML });
+    await addDocTemplate({ title: title.trim(), body: sanitizeTemplateHtml(sheetRef.current.innerHTML) });
     window.alert(
       `"${title.trim()}" şablonu kaydedildi. Şablonlar sayfasında görebilirsiniz.`
     );
@@ -227,7 +228,7 @@ export default function TemplateEditor() {
                 )
               ) {
                 localStorage.removeItem(draftKey);
-                if (sheetRef.current) sheetRef.current.innerHTML = template.body;
+                if (sheetRef.current) sheetRef.current.innerHTML = sanitizeTemplateHtml(template.body);
                 setProjectId("");
                 setVekilUid("");
                 setDateOn(false);

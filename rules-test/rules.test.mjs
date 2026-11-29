@@ -8,7 +8,7 @@ import {
   assertFails,
 } from "@firebase/rules-unit-testing";
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where,
 } from "firebase/firestore";
 
 let env;
@@ -194,9 +194,12 @@ test("AÇIK: e-postası doğrulanmamış hesap firma davetiyle ofis kuramaz", as
   await assertFails(setDoc(doc(db, "offices/o2"), { name: "Sahte", ownerUid: "sahte" }));
 });
 
-test("doğrulanmış firma yöneticisi davetiyle ofisini kurar", async () => {
+test("AÇIK: davetli firma yöneticisi bile ofisi istemciden kuramaz (paket alanları sunucuda)", async () => {
   const db = as("boss", "boss@y.com");
-  await assertSucceeds(setDoc(doc(db, "offices/o2"), { name: "Y Mimarlık", ownerUid: "boss" }));
+  await assertFails(setDoc(doc(db, "offices/o2"), { name: "Y Mimarlık", ownerUid: "boss" }));
+  await assertFails(setDoc(doc(db, "offices/o2"), {
+    name: "Y Mimarlık", ownerUid: "boss", plan: "PRO", accessStatus: "ACTIVE", maxMembers: 9999,
+  }));
 });
 
 test("AÇIK: yönetici olmayan çalışan davet oluşturamaz", async () => {
@@ -244,4 +247,112 @@ test("AÇIK: çalışan ofis adını/ayarlarını değiştiremez", async () => {
 
 test("AÇIK: ofis belgesine API anahtarı yazılamaz (yönetici dahil)", async () => {
   await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1"), { geminiKey: "AIza-gizli" }));
+});
+
+
+// ---------- Bağımsız güvenlik incelemesi bulguları ----------
+
+test("AÇIK (H1): yönetici olmayan üye davetleri ve geçici şifreyi okuyamaz", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/invites/patron@x.com"), {
+      email: "patron@x.com", role: "ADMIN", tempPassword: "Gizli123",
+    });
+  });
+  const db = as("emp", "emp@x.com");
+  await assertFails(getDoc(doc(db, "offices/o1/invites/patron@x.com")));
+  await assertFails(getDocs(collection(db, "offices/o1/invites")));
+  await assertSucceeds(getDocs(collection(as("owner", "owner@x.com"), "offices/o1/invites")));
+});
+
+test("AÇIK (H3): deneme süresi biten ofise erişilemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { accessUntil: "2020-01-01" }, { merge: true });
+  });
+  await assertFails(getDoc(doc(as("emp", "emp@x.com"), "offices/o1/projects/p1")));
+});
+
+test("deneme süresi henüz bitmemiş ve ücretli ofis erişilebilir", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { accessUntil: "2099-12-31" }, { merge: true });
+    await setDoc(doc(ctx.firestore(), "offices/o2"), { name: "Ücretli", ownerUid: "u2", plan: "PRO", accessUntil: "2020-01-01" });
+    await setDoc(doc(ctx.firestore(), "offices/o2/members/u2"), { uid: "u2", role: "ADMIN" });
+    await setDoc(doc(ctx.firestore(), "offices/o2/projects/p9"), { name: "P" });
+  });
+  await assertSucceeds(getDoc(doc(as("emp", "emp@x.com"), "offices/o1/projects/p1")));
+  await assertSucceeds(getDoc(doc(as("u2", "u2@x.com"), "offices/o2/projects/p9")));
+});
+
+test("AÇIK (M1): eski tek-ofis yapısı ele geçirilemez", async () => {
+  const db = as("rnd", "random@z.com");
+  await assertFails(setDoc(doc(db, "office/main"), { ownerUid: "rnd" }));
+  await assertFails(getDoc(doc(db, "office/main")));
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "members/eski"), { uid: "eski", role: "EMPLOYEE" });
+  });
+  await assertFails(updateDoc(doc(as("eski", "eski@x.com"), "members/eski"), { role: "ADMIN" }));
+  await assertSucceeds(updateDoc(doc(as("eski", "eski@x.com"), "members/eski"), { displayName: "Eski" }));
+});
+
+test("AÇIK (M2): başka ofisin çalışan daveti kendi ofisine taşınamaz", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o2"), { name: "Saldırgan", ownerUid: "att", accessStatus: "ACTIVE" });
+    await setDoc(doc(ctx.firestore(), "offices/o2/members/att"), { uid: "att", role: "ADMIN" });
+  });
+  const db = as("att", "att@x.com");
+  await assertFails(setDoc(doc(db, "employeeInvites/new2@x.com"), { email: "new2@x.com", officeId: "o2", role: "STAFF" }));
+  await assertFails(updateDoc(doc(db, "employeeInvites/new2@x.com"), { officeId: "o2" }));
+  await assertFails(deleteDoc(doc(db, "employeeInvites/new2@x.com")));
+  await assertSucceeds(updateDoc(doc(as("owner", "owner@x.com"), "employeeInvites/new2@x.com"), { role: "STAFF" }));
+  await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "employeeInvites/new2@x.com"), { officeId: "o2" }));
+});
+
+test("AÇIK (M3): başka ofisin takip kaydı değiştirilemez veya silinemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o2"), { name: "Saldırgan", ownerUid: "att", accessStatus: "ACTIVE" });
+    await setDoc(doc(ctx.firestore(), "offices/o2/members/att"), { uid: "att", role: "ADMIN" });
+  });
+  const db = as("att", "att@x.com");
+  await assertFails(setDoc(doc(db, "publicShares/tok1"), { officeId: "o2", projectName: "Sahte" }));
+  await assertFails(deleteDoc(doc(db, "publicShares/tok1")));
+  await assertSucceeds(updateDoc(doc(as("emp", "emp@x.com"), "publicShares/tok1"), { projectName: "Proje 1 (güncel)" }));
+});
+
+test("AÇIK (M4): üye başka üyenin kaydını, kendi kotasını ve kayıt tarihini değiştiremez", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertFails(updateDoc(doc(db, "offices/o1/members/emp2"), { displayName: "Sahte" }));
+  await assertFails(updateDoc(doc(db, "offices/o1/members/emp"), { annualLeaveQuota: 99 }));
+  await assertFails(updateDoc(doc(db, "offices/o1/members/emp"), { createdAt: "2000-01-01" }));
+  await assertSucceeds(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1/members/emp"), { annualLeaveQuota: 25 }));
+});
+
+test("AÇIK (M4/M5): izin talebi — çalışan yalnızca kendini görür, onaylayamaz", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/leaveRequests/l2"), {
+      memberUid: "emp2", status: "BEKLIYOR", kind: "RAPOR", reportDiagnosis: "gizli", createdAt: "2026-11-01",
+    });
+  });
+  const db = as("emp", "emp@x.com");
+  await assertSucceeds(setDoc(doc(db, "offices/o1/leaveRequests/l1"), {
+    memberUid: "emp", status: "BEKLIYOR", kind: "YILLIK", startDate: "2026-12-01", endDate: "2026-12-02", days: 2, createdAt: "2026-11-30",
+  }));
+  await assertFails(setDoc(doc(db, "offices/o1/leaveRequests/l3"), { memberUid: "emp", status: "ONAYLANDI" }));
+  await assertFails(updateDoc(doc(db, "offices/o1/leaveRequests/l1"), { status: "ONAYLANDI" }));
+  await assertSucceeds(updateDoc(doc(db, "offices/o1/leaveRequests/l1"), { endDate: "2026-12-03", days: 3 }));
+  await assertFails(getDoc(doc(db, "offices/o1/leaveRequests/l2")));
+  await assertFails(getDocs(collection(db, "offices/o1/leaveRequests")));
+  await assertSucceeds(getDocs(query(collection(db, "offices/o1/leaveRequests"), where("memberUid", "==", "emp"))));
+  const admin = as("owner", "owner@x.com");
+  await assertSucceeds(getDoc(doc(admin, "offices/o1/leaveRequests/l2")));
+  await assertSucceeds(updateDoc(doc(admin, "offices/o1/leaveRequests/l1"), { status: "ONAYLANDI" }));
+});
+
+test("AÇIK (M6): başkası adına ya da dış alıcıya bildirim yazılamaz", async () => {
+  const db = as("emp", "emp@x.com");
+  const ok = { forUid: "emp2", text: "Projeye not eklendi", byName: "Emp", byUid: "emp", read: false, at: "2026-11-30" };
+  await assertSucceeds(setDoc(doc(db, "offices/o1/notifications/ok1"), ok));
+  await assertFails(setDoc(doc(db, "offices/o1/notifications/x1"), { ...ok, byUid: "owner", byName: "Patron" }));
+  await assertFails(setDoc(doc(db, "offices/o1/notifications/x2"), { ...ok, kind: "HATIRLATMA" }));
+  await assertFails(setDoc(doc(db, "offices/o1/notifications/x3"), { ...ok, forUid: "yabanci" }));
+  await assertFails(setDoc(doc(db, "offices/o1/notifications/x4"), { ...ok, text: "x".repeat(600) }));
+  await assertFails(setDoc(doc(db, "offices/o1/notifications/x5"), { ...ok, link: "https://kotu.example" }));
 });

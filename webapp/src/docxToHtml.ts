@@ -1,5 +1,7 @@
 // Word (.docx) baytlarını ekran içi düzenleme için HTML'e çevirir (mammoth).
 // TemplateUpload.tsx ve TaahhutnameUpload.tsx tarafından ortak kullanılır.
+import { sanitizeTemplateHtml } from "./sanitizeHtml";
+
 export async function docxBufferToHtml(buffer: ArrayBuffer): Promise<string> {
   const mammoth = await import("mammoth/mammoth.browser");
   // Tablolar, görseller (base64) ve başlıklar korunur; altı çizili/üstü
@@ -22,5 +24,6 @@ export async function docxBufferToHtml(buffer: ArrayBuffer): Promise<string> {
       includeDefaultStyleMap: true,
     }
   );
-  return result.value;
+  // Word dosyasındaki bağlantılar (javascript: vb.) ve etkin içerik temizlenir.
+  return sanitizeTemplateHtml(result.value);
 }
