@@ -1615,7 +1615,11 @@ export async function sendChatMessage(text: string) {
 export async function sendChatFile(file: File) {
   const who = currentName();
   const id = uid();
-  const path = `chat/${id}-${file.name}`;
+  const officeId = currentOfficeId();
+  if (!officeId) throw new Error("Ofis bulunamadı.");
+  if (file.size >= 25 * 1024 * 1024) throw new Error("Dosya 25 MB'tan büyük olamaz.");
+  const safeName = file.name.replace(/[\\/]/g, "_");
+  const path = `offices/${officeId}/chat/${id}-${safeName}`;
   const r = storageRef(storage(), path);
   await uploadBytes(r, file, {
     contentType: file.type || "application/octet-stream",

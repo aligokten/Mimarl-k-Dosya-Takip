@@ -221,8 +221,6 @@ export interface Office {
   createdAt: string;
   updatedAt?: string;
   // Ofis genelinde paylaşılan ayarlar (yalnızca yönetici düzenler).
-  geminiKey?: string;
-  geminiModel?: string;
   driveClientId?: string;
 }
 

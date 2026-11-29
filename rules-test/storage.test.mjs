@@ -97,3 +97,44 @@ test("AÇIK: yüklenmiş evrakın üzerine yazılamaz", async () => {
 test("AÇIK: erişimi aktif olmayan ofise yüklenemez", async () => {
   await assertFails(storageAs("emp3").ref(docPath("o3")).put(PDF, { contentType: "application/pdf" }));
 });
+
+// ---------------------------------------------------------------------------
+// Ofis sohbeti dosyaları ve eski yollar
+// ---------------------------------------------------------------------------
+const chatPath = (office, name = "x-dosya.pdf") => `offices/${office}/chat/${name}`;
+
+test("sohbet: ofis üyesi dosya yükler ve okur", async () => {
+  const storage = storageAs("emp");
+  await assertSucceeds(storage.ref(chatPath("o1")).put(PDF, { contentType: "application/pdf" }));
+  await assertSucceeds(storage.ref(chatPath("o1")).getMetadata());
+});
+
+test("AÇIK: sohbet dosyasını başka ofisin üyesi okuyamaz/yükleyemez", async () => {
+  await seedFile(chatPath("o1"));
+  const storage = storageAs("other");
+  await assertFails(storage.ref(chatPath("o1")).getMetadata());
+  await assertFails(storage.ref(chatPath("o1", "y.pdf")).put(PDF, { contentType: "application/pdf" }));
+});
+
+test("sohbet: dosyayı yalnızca ofis yöneticisi silebilir", async () => {
+  await seedFile(chatPath("o1"));
+  await assertFails(storageAs("emp").ref(chatPath("o1")).delete());
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/members/adm"), { uid: "adm", role: "ADMIN" });
+  });
+  await assertSucceeds(storageAs("adm").ref(chatPath("o1")).delete());
+});
+
+test("AÇIK: eski chat/ ve mevzuat/ yollarına yeni dosya yüklenemez", async () => {
+  const storage = storageAs("emp");
+  await assertFails(storage.ref("chat/yeni.pdf").put(PDF, { contentType: "application/pdf" }));
+  await assertFails(storage.ref("mevzuat/yeni.pdf").put(PDF, { contentType: "application/pdf" }));
+});
+
+test("eski chat/ ve mevzuat/ dosyaları okunabilir ve silinebilir", async () => {
+  await seedFile("chat/eski.pdf");
+  await seedFile("mevzuat/eski.pdf");
+  const storage = storageAs("emp");
+  await assertSucceeds(storage.ref("chat/eski.pdf").getMetadata());
+  await assertSucceeds(storage.ref("mevzuat/eski.pdf").delete());
+});
