@@ -31,6 +31,8 @@ targets:
   Ruhsat360:
     type: application
     platform: auto
+    # xcodebuild'in -scheme Ruhsat360 ile bulabilmesi için paylaşılan şema üret.
+    scheme: {}
     supportedDestinations: [iOS, macOS]
     sources:
       - path: Ruhsat360
