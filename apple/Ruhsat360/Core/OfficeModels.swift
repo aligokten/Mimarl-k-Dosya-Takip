@@ -1,0 +1,279 @@
+import SwiftUI
+
+// Web panelindeki types.ts ile aynı alanlar. Firestore belgeleri sözlük
+// olarak okunur; eksik/eski alanlar güvenli varsayılanlara düşer.
+
+private func field(_ data: [String: Any], _ key: String) -> String? {
+    guard let value = data[key] as? String else { return nil }
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+}
+
+enum ProjectStatus: String, CaseIterable {
+    case ongoing = "DEVAM_EDIYOR"
+    case completed = "TAMAMLANDI"
+    case stopped = "DURDURULDU"
+
+    init(raw: Any?) {
+        self = ProjectStatus(rawValue: raw as? String ?? "") ?? .ongoing
+    }
+
+    var label: String {
+        switch self {
+        case .ongoing: return "Devam Ediyor"
+        case .completed: return "Tamamlandı"
+        case .stopped: return "Durduruldu"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .ongoing: return Brand.orange
+        case .completed: return .blue
+        case .stopped: return .gray
+        }
+    }
+}
+
+enum Priority: String {
+    case low = "DUSUK"
+    case medium = "ORTA"
+    case high = "YUKSEK"
+
+    var label: String {
+        switch self {
+        case .low: return "Düşük"
+        case .medium: return "Orta"
+        case .high: return "Yüksek"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .low: return .green
+        case .medium: return .orange
+        case .high: return .red
+        }
+    }
+}
+
+struct StageTemplate: Identifiable, Hashable {
+    let id: String
+    let name: String
+}
+
+/// offices/{id}/serviceTypes/{id}
+struct ServiceType: Identifiable {
+    let id: String
+    let name: String
+    let stages: [StageTemplate]
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        name = field(data, "name") ?? "Hizmet"
+        let raw = data["stages"] as? [[String: Any]] ?? []
+        stages = raw.compactMap { stage in
+            guard let id = field(stage, "id") else { return nil }
+            return StageTemplate(id: id, name: field(stage, "name") ?? "Aşama")
+        }
+    }
+}
+
+/// offices/{id}/contacts/{id}
+struct Contact: Identifiable {
+    let id: String
+    let name: String
+    let phone: String?
+    let email: String?
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        name = field(data, "name") ?? "İsimsiz"
+        phone = field(data, "phone")
+        email = field(data, "email")
+    }
+
+    /// tel: bağlantısı için yalnızca rakamlar ve +.
+    var phoneURL: URL? {
+        guard let phone else { return nil }
+        let digits = phone.filter { $0.isNumber || $0 == "+" }
+        return digits.isEmpty ? nil : URL(string: "tel:\(digits)")
+    }
+}
+
+struct ProjectService: Identifiable {
+    let id: String
+    let serviceTypeId: String
+    let status: ProjectStatus
+    let targetDate: String?
+    let completedStageIds: Set<String>
+
+    init(data: [String: Any]) {
+        id = field(data, "id") ?? UUID().uuidString
+        serviceTypeId = field(data, "serviceTypeId") ?? ""
+        status = ProjectStatus(raw: data["status"])
+        targetDate = field(data, "targetDate")
+        completedStageIds = Set(data["completedStageIds"] as? [String] ?? [])
+    }
+}
+
+struct ProjectDocument: Identifiable {
+    let id: String
+    let name: String
+    let kind: String?
+    let url: URL?
+    let physicalLocation: String?
+    let expiryDate: String?
+
+    init(data: [String: Any]) {
+        id = field(data, "id") ?? UUID().uuidString
+        name = field(data, "name") ?? "Evrak"
+        kind = field(data, "kind")
+        url = field(data, "url").flatMap(URL.init(string:))
+        physicalLocation = field(data, "physicalLocation")
+        expiryDate = field(data, "expiryDate")
+    }
+
+    var kindLabel: String {
+        switch kind {
+        case "FIZIKSEL": return "Fiziksel"
+        case "IKISI_DE": return "Dijital + Fiziksel"
+        default: return "Dijital"
+        }
+    }
+}
+
+struct ProjectNote: Identifiable {
+    let id: String
+    let text: String
+    let authorName: String
+    let createdAt: String?
+
+    init(data: [String: Any]) {
+        id = field(data, "id") ?? UUID().uuidString
+        text = field(data, "text") ?? ""
+        authorName = field(data, "authorName") ?? ""
+        createdAt = field(data, "createdAt")
+    }
+}
+
+/// offices/{id}/projects/{id}
+struct Project: Identifiable {
+    let id: String
+    let name: String
+    let clientId: String?
+    let landOwnerId: String?
+    let contractorId: String?
+    let province: String?
+    let district: String?
+    let neighborhood: String?
+    let ada: String?
+    let parsel: String?
+    let pafta: String?
+    let address: String?
+    let notes: String?
+    let status: ProjectStatus
+    let priority: Priority?
+    let services: [ProjectService]
+    let documents: [ProjectDocument]
+    let noteList: [ProjectNote]
+    let createdAt: String
+    let updatedAt: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        name = field(data, "name") ?? "İsimsiz proje"
+        clientId = field(data, "clientId")
+        landOwnerId = field(data, "landOwnerId")
+        contractorId = field(data, "contractorId")
+        province = field(data, "province")
+        district = field(data, "district")
+        neighborhood = field(data, "neighborhood")
+        ada = field(data, "ada")
+        parsel = field(data, "parsel")
+        pafta = field(data, "pafta")
+        address = field(data, "address")
+        notes = field(data, "notes")
+        status = ProjectStatus(raw: data["status"])
+        priority = (data["priority"] as? String).flatMap(Priority.init(rawValue:))
+        services = (data["services"] as? [[String: Any]] ?? []).map(ProjectService.init(data:))
+        documents = (data["documents"] as? [[String: Any]] ?? []).map(ProjectDocument.init(data:))
+        noteList = (data["noteList"] as? [[String: Any]] ?? [])
+            .map(ProjectNote.init(data:))
+            .sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+        createdAt = field(data, "createdAt") ?? ""
+        updatedAt = field(data, "updatedAt") ?? createdAt
+    }
+
+    /// "Milas · Burgaz Mah." gibi kısa konum.
+    var locationLine: String {
+        [district, neighborhood].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "Ada 101 / Parsel 5"
+    var parcelLine: String? {
+        var parts: [String] = []
+        if let ada { parts.append("Ada \(ada)") }
+        if let parsel { parts.append("Parsel \(parsel)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " / ")
+    }
+
+    /// Tamamlanma yüzdesi — web panelindeki buildPublicShare ile aynı hesap.
+    func percent(serviceTypes: [String: ServiceType]) -> Int {
+        var total = 0
+        var done = 0
+        for service in services {
+            let stages = serviceTypes[service.serviceTypeId]?.stages ?? []
+            if stages.isEmpty {
+                total += 1
+                if service.status == .completed { done += 1 }
+            } else {
+                total += stages.count
+                done += stages.filter { service.completedStageIds.contains($0.id) }.count
+            }
+        }
+        if total > 0 { return Int((Double(done) / Double(total) * 100).rounded()) }
+        return status == .completed ? 100 : 0
+    }
+}
+
+/// offices/{id}/projects/{id}/activities/{id}
+struct ActivityItem: Identifiable {
+    let id: String
+    let text: String
+    let byName: String
+    let at: String?
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        text = field(data, "text") ?? ""
+        byName = field(data, "byName") ?? ""
+        at = field(data, "at")
+    }
+}
+
+/// ISO 8601 / yyyy-MM-dd tarihlerini Türkçe kısa biçimde gösterir.
+enum DateText {
+    static func parse(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: value) { return date }
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: value) { return date }
+        iso.formatOptions = [.withFullDate]
+        return iso.date(from: value)
+    }
+
+    static func day(_ value: String?) -> String? {
+        guard let date = parse(value) else { return value }
+        return date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "tr_TR")))
+    }
+
+    static func dayTime(_ value: String?) -> String? {
+        guard let date = parse(value) else { return value }
+        return date.formatted(
+            .dateTime.day().month(.abbreviated).year().hour().minute().locale(Locale(identifier: "tr_TR"))
+        )
+    }
+}

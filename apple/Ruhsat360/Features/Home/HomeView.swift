@@ -1,13 +1,26 @@
 import SwiftUI
 
-/// İlk sürüm ana ekranı: ofis ve kullanıcı bilgisi. Modüller (Projeler,
-/// Kişiler, Evraklar…) sonraki adımlarda eklenecek.
+/// Ana ekran: projeler. Ofis ve hesap bilgileri ayrı bir sayfada.
 struct HomeView: View {
     @Environment(SessionStore.self) private var session
+    @State private var showAccount = false
+
+    var body: some View {
+        ProjectsView(onShowAccount: { showAccount = true })
+            .environment(session.officeData)
+            .sheet(isPresented: $showAccount) {
+                AccountView()
+            }
+    }
+}
+
+struct AccountView: View {
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
+            Form {
                 if let office = session.office {
                     Section("Ofis") {
                         LabeledContent("Ad", value: office.name)
@@ -24,18 +37,22 @@ struct HomeView: View {
                     }
                 }
                 Section {
-                    Label("Projeler, Kişiler ve Evraklar yakında burada.", systemImage: "hammer")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle(session.office?.name ?? "Ruhsat360")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Çıkış Yap", systemImage: "rectangle.portrait.and.arrow.right") {
+                    Button("Çıkış Yap", role: .destructive) {
+                        dismiss()
                         session.signOut()
                     }
                 }
             }
+            .formStyle(.grouped)
+            .navigationTitle("Hesap")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Kapat") { dismiss() }
+                }
+            }
         }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
     }
 }
