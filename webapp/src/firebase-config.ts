@@ -19,6 +19,10 @@ const LIVE_FIREBASE_CONFIG: FirebaseConfig = {
   appId: "1:370120433599:web:de08e01b07dac5ad34cb0a",
 };
 
+// App Check (reCAPTCHA Enterprise) site anahtarı — gizli değildir; alan adına
+// bağlıdır. Boşsa App Check başlatılmaz.
+export const LIVE_APP_CHECK_SITE_KEY = "";
+
 const STAGING_FIREBASE_CONFIG: FirebaseConfig = {
   apiKey: "AIzaSyAdMzeP6GRILD0icD2QCbZrLhBLrbAVpeo",
   authDomain: "directed-potion-425913-g4.firebaseapp.com",
