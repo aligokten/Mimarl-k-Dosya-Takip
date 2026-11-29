@@ -583,3 +583,72 @@ test("demo formu: aynı e-postaya günde 3'ten fazla başvuru reddedilir", async
   const blocked = await postInvite({ email: "tekrar@x.com" }, { ip: "198.51.100.99" });
   assert.equal(blocked.status, 429);
 });
+
+// ---------------------------------------------------------------------------
+// Bağımsız inceleme: ofis kurulumu, deneme süresi, takip kaydı
+// ---------------------------------------------------------------------------
+
+async function verifiedCaller(email) {
+  const app = initializeApp({ apiKey: "demo-key", projectId: PROJECT_ID, appId: "demo-app" }, `v-${apps.length}`);
+  apps.push(app);
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  const fns = getFunctions(app, "europe-west1");
+  connectFunctionsEmulator(fns, "127.0.0.1", 5001);
+  const cred = await createUserWithEmailAndPassword(auth, email, "Sifre123");
+  await fetch(`http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:update`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
+    body: JSON.stringify({ localId: cred.user.uid, emailVerified: true }),
+  });
+  await cred.user.getIdToken(true);
+  return { uid: cred.user.uid, createOffice: () => httpsCallable(fns, "createOfficeFromInvite")({}) };
+}
+
+test("ofis kurulumu: paket bilgisi davetten gelir, davet tek kullanımlık olur", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "platformInvites/patron@y.com"), {
+      email: "patron@y.com", companyName: "Y Mimarlık", plan: "TRIAL", maxMembers: 5,
+      accessStatus: "ACTIVE", accessUntil: "2099-01-31", status: "ACTIVE",
+    });
+  });
+  const me = await verifiedCaller("patron@y.com");
+  const res = await me.createOffice();
+  const officeId = res.data.officeId;
+  assert.equal(officeId, `office-${me.uid}`);
+  const office = await adminGet(`offices/${officeId}`);
+  assert.equal(office.plan, "TRIAL");
+  assert.equal(office.maxMembers, 5);
+  assert.equal(office.accessUntil, "2099-01-31");
+  assert.equal(office.ownerUid, me.uid);
+  assert.equal((await adminGet(`offices/${officeId}/members/${me.uid}`)).role, "ADMIN");
+  assert.equal((await adminGet(`userOfficeIndex/${me.uid}`)).primaryOfficeId, officeId);
+  assert.equal((await listDocs(`offices/${officeId}/serviceTypes`)).length, 5);
+  assert.equal((await adminGet("platformInvites/patron@y.com")).status, "USED");
+
+  await expectCode(me.createOffice(), "failed-precondition");
+});
+
+test("ofis kurulumu: davetsiz e-postayla reddedilir", async () => {
+  const me = await verifiedCaller("davetsiz@y.com");
+  await expectCode(me.createOffice(), "permission-denied");
+});
+
+test("deneme süresi biten ofiste aşama işaretlenemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { plan: "TRIAL", accessUntil: "2020-01-01" }, { merge: true });
+  });
+  const me = await staffCaller();
+  await expectCode(me.stage({ stageId: "a1", done: true }), "failed-precondition");
+});
+
+test("takip kaydı: başka ofise ait belirtecin üzerine yazılmaz", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "publicShares/tok1"), { officeId: "baska-ofis", projectName: "Başka" });
+  });
+  const me = await staffCaller();
+  await me.stage({ stageId: "a1", done: true });
+  const share = await adminGet("publicShares/tok1");
+  assert.equal(share.officeId, "baska-ofis");
+  assert.equal(share.projectName, "Başka");
+});

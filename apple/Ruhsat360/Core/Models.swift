@@ -8,10 +8,12 @@ struct Office: Equatable {
     let accessStatus: String?
     let subscriptionStatus: String?
     let ownerUid: String?
+    let accessUntil: String?
 
     init(id: String, data: [String: Any]) {
         self.id = id
         ownerUid = data["ownerUid"] as? String
+        accessUntil = data["accessUntil"] as? String
         name = data["name"] as? String ?? "Ofis"
         plan = data["plan"] as? String
         accessStatus = data["accessStatus"] as? String
@@ -20,10 +22,29 @@ struct Office: Equatable {
 
     /// Firestore kurallarındaki isOfficeActive() ile aynı mantık.
     var isActive: Bool {
+        if isTrialExpired { return false }
         let access = accessStatus ?? ""
         return access.isEmpty
             || access == "ACTIVE" || access == "TRIAL"
             || subscriptionStatus == "ACTIVE" || subscriptionStatus == "TRIAL"
+    }
+}
+
+extension Office {
+    /// Deneme paketinin süresi doldu mu? (Kurallardaki trialExpired ile aynı:
+    /// accessUntil gününün bitiminden sonra, UTC.)
+    var isTrialExpired: Bool {
+        guard plan == "TRIAL", let until = accessUntil else { return false }
+        let parts = until.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return false }
+        var components = DateComponents()
+        components.year = parts[0]
+        components.month = parts[1]
+        components.day = parts[2] + 1
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        guard let end = calendar.date(from: components) else { return false }
+        return Date() >= end
     }
 }
 

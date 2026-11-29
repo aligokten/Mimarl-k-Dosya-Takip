@@ -730,9 +730,21 @@ exports.createWebsitePlatformInvite = onRequest(
 
 const MAX_INVITE_ATTEMPTS = 5;
 
+// Deneme (TRIAL) paketinde accessUntil ("YYYY-MM-DD") günü bitince erişim
+// kapanır. Firestore/Storage kurallarındaki trialExpired ile aynı.
+function isTrialExpired(office, now = new Date()) {
+  if (office.plan !== "TRIAL") return false;
+  const until = typeof office.accessUntil === "string" ? office.accessUntil : "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
+  if (!m) return false;
+  const end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1);
+  return now.getTime() >= end;
+}
+
 function isOfficeActiveData(office) {
   const access = office.accessStatus;
   const sub = office.subscriptionStatus;
+  if (isTrialExpired(office)) return false;
   return (
     access == null ||
     access === "" ||
@@ -1025,6 +1037,7 @@ async function afterProjectChange({ officeRef, officeId, office, who, project, t
       projectName: project.name,
       text,
       byName: who.name,
+      byUid: who.uid,
       read: false,
       at,
     });
@@ -1038,10 +1051,17 @@ async function afterProjectChange({ officeRef, officeId, office, who, project, t
       typesSnap.forEach((d) => {
         serviceTypes[d.id] = d.data();
       });
-      await db
-        .collection("publicShares")
-        .doc(project.shareToken)
-        .set(buildPublicShareData(project, serviceTypes, officeId, office.name, project.shareToken));
+      const shareRef = db.collection("publicShares").doc(project.shareToken);
+      const existing = await shareRef.get();
+      // Belirteç başka bir ofise aitse üzerine yazılmaz (belirteç proje
+      // kaydında üyelerce yazılabilen bir alandır).
+      if (existing.exists && existing.get("officeId") !== officeId) {
+        console.warn("Takip belirteci başka ofise ait, atlandı:", officeId, project.id);
+        return;
+      }
+      await shareRef.set(
+        buildPublicShareData(project, serviceTypes, officeId, office.name, project.shareToken)
+      );
     } catch (err) {
       console.error("Takip kopyası güncellenemedi:", officeId, project.id, err);
     }
@@ -1483,5 +1503,140 @@ exports.deleteMyAccount = onCall(
 
     console.log("Hesap silindi", uid, { offices: [...officeIds], deletedOffices });
     return { deleted: true, deletedOffices };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Ofis kurulumu (platform davetiyle)
+// ---------------------------------------------------------------------------
+// Paket, kullanıcı sınırı ve erişim süresi istemciden değil, platform
+// davetinden alınır. Davet tek kullanımlıktır (USED). Ofis, yönetici üyelik,
+// ofis dizini ve varsayılan hizmet türleri tek işlemde yazılır.
+
+const DEFAULT_SERVICES = [
+  {
+    name: "Mimari Proje",
+    stages: ["Röleve / Ölçüm", "Ön Proje", "Kesin Proje", "Uygulama Projesi", "Müellif Onayı", "Belediye Onayı", "Teslim"],
+  },
+  { name: "Akustik Rapor", stages: ["Saha Ölçümü", "Rapor Hazırlığı", "Kontrol / Onay", "Teslim"] },
+  {
+    name: "Yapı Ruhsatı",
+    stages: ["Evrak Toplama", "Vekaletname Kontrolü", "Belediyeye Başvuru", "İnceleme", "Eksik Evrak Tamamlama", "Ruhsat Onayı", "Ruhsat Teslimi"],
+  },
+  {
+    name: "Yapı Kullanma İzni (İskan)",
+    stages: ["Evrak Toplama", "Kurum Vizeleri", "Belediyeye Başvuru", "İnceleme", "İskan Onayı", "İskan Teslimi"],
+  },
+  { name: "Zemin Etüdü", stages: ["Saha Çalışması", "Laboratuvar", "Teslim"] },
+];
+
+function officeSlug(name, fallback) {
+  const slug = name
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ı/g, "i")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return slug || fallback;
+}
+
+exports.createOfficeFromInvite = onCall(
+  { region: "europe-west1", maxInstances: 5 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    }
+    const uid = request.auth.uid;
+    const token = request.auth.token || {};
+    const email = cleanEmail(token.email);
+    if (!email || token.email_verified !== true) {
+      throw new HttpsError("failed-precondition", "Doğrulanmış bir e-posta adresiyle giriş yapın.");
+    }
+
+    const inviteRef = db.collection("platformInvites").doc(email);
+    const indexRef = db.collection("userOfficeIndex").doc(uid);
+    const officeId = `office-${uid}`;
+    const officeRef = db.collection("offices").doc(officeId);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const [inviteSnap, indexSnap, officeSnap] = await Promise.all([
+        tx.get(inviteRef),
+        tx.get(indexRef),
+        tx.get(officeRef),
+      ]);
+      if (!inviteSnap.exists) return { error: "no-invite" };
+      const invite = inviteSnap.data() || {};
+      if (!["PENDING", "ACTIVE"].includes(invite.status || "ACTIVE")) return { error: "used" };
+      const existingOffices = indexSnap.exists ? indexSnap.get("officeIds") || [] : [];
+      if (existingOffices.length > 0 || officeSnap.exists) return { error: "has-office" };
+
+      const nowIso = new Date().toISOString();
+      const name = cleanText(invite.companyName, 160) || "Mimarlık Ofisi";
+      const office = {
+        officeId,
+        name,
+        slug: officeSlug(name, officeId),
+        ownerUid: uid,
+        ownerEmail: email,
+        status: "ACTIVE",
+        plan: cleanText(invite.plan, 40) || "TRIAL",
+        subscriptionStatus: cleanText(invite.accessStatus, 40) || "ACTIVE",
+        accessStatus: cleanText(invite.accessStatus, 40) || "ACTIVE",
+        maxMembers: Number(invite.maxMembers) > 0 ? Number(invite.maxMembers) : 10,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      if (invite.accessUntil) office.accessUntil = cleanText(invite.accessUntil, 40);
+      if (invite.customerType) office.customerType = cleanText(invite.customerType, 40);
+
+      tx.set(officeRef, office);
+      tx.set(officeRef.collection("members").doc(uid), {
+        uid,
+        email,
+        displayName: cleanText(token.name, 120) || email.split("@")[0],
+        ...(token.picture ? { photoURL: cleanText(token.picture, 500) } : {}),
+        role: "ADMIN",
+        createdAt: nowIso,
+      });
+      tx.set(indexRef, {
+        uid,
+        email,
+        primaryOfficeId: officeId,
+        officeIds: [officeId],
+        offices: { [officeId]: { officeId, role: "ADMIN", status: "ACTIVE" } },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      DEFAULT_SERVICES.forEach((service, order) => {
+        tx.set(officeRef.collection("serviceTypes").doc(), {
+          name: service.name,
+          order,
+          stages: service.stages.map((stageName) => ({
+            id: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+            name: stageName,
+          })),
+        });
+      });
+      tx.update(inviteRef, { status: "USED", usedAt: nowIso, usedByUid: uid, officeId, updatedAt: nowIso });
+      return { officeId };
+    });
+
+    switch (outcome.error) {
+      case undefined:
+        return { officeId: outcome.officeId };
+      case "no-invite":
+        throw new HttpsError("permission-denied", "Bu e-posta için Ruhsat360 ofis oluşturma yetkisi bulunmuyor.");
+      case "used":
+        throw new HttpsError("failed-precondition", "Bu davet daha önce kullanılmış.");
+      case "has-office":
+        throw new HttpsError("already-exists", "Bu hesaba bağlı bir ofis zaten var.");
+      default:
+        throw new HttpsError("internal", "Ofis oluşturulamadı.");
+    }
   }
 );

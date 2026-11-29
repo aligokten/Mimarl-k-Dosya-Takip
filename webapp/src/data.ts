@@ -39,6 +39,7 @@ import { httpsCallable } from "firebase/functions";
 import { auth, db, functions, storage, googleProvider, appleProvider } from "./firebase";
 import { applySharedDriveClientId, deleteDriveFile } from "./drive";
 import { playNotificationChime } from "./notifySound";
+import { sanitizeTemplateHtml } from "./sanitizeHtml";
 import type {
   Activity,
   ActivityType,
@@ -750,9 +751,18 @@ async function startForMember(fbUser: FbUser, requestedOfficeId?: string) {
     )
   );
 
-  dataUnsubs.push(
-    onSnapshot(
-      collection(db(), "offices", officeId, "leaveRequests"),
+  // İzin talepleri (rapor teşhisi gibi sağlık verisi içerebilir): yönetici
+  // tüm talepleri, diğer üyeler yalnızca kendi taleplerini görür. Rol
+  // değişince abonelik yeniden kurulur.
+  let leaveUnsub: Unsubscribe | null = null;
+  let leaveScope: "all" | "own" | null = null;
+  const subscribeLeave = (scope: "all" | "own") => {
+    if (leaveScope === scope) return;
+    leaveUnsub?.();
+    leaveScope = scope;
+    const base = collection(db(), "offices", officeId, "leaveRequests");
+    leaveUnsub = onSnapshot(
+      scope === "all" ? base : query(base, where("memberUid", "==", fbUser.uid)),
       (snap) => {
         const list = snap.docs
           .map((d) => stripId<LeaveRequest>(d))
@@ -760,7 +770,14 @@ async function startForMember(fbUser: FbUser, requestedOfficeId?: string) {
         set({ leaveRequests: list });
       },
       () => set({ leaveRequests: [] })
-    )
+    );
+  };
+  dataUnsubs.push(() => leaveUnsub?.());
+  dataUnsubs.push(
+    onSnapshot(meRef, (snap) => {
+      const role = snap.exists() ? (snap.data() as Member).role : null;
+      subscribeLeave(role === "ADMIN" || state.platformAdmin ? "all" : "own");
+    })
   );
 
   dataUnsubs.push(
@@ -1152,50 +1169,8 @@ export async function getMyPlatformInvite(): Promise<PlatformOfficeInvite | null
 }
 
 
-const DEFAULT_SERVICES: { name: string; stages: string[] }[] = [
-  {
-    name: "Mimari Proje",
-    stages: [
-      "Röleve / Ölçüm",
-      "Ön Proje",
-      "Kesin Proje",
-      "Uygulama Projesi",
-      "Müellif Onayı",
-      "Belediye Onayı",
-      "Teslim",
-    ],
-  },
-  {
-    name: "Akustik Rapor",
-    stages: ["Saha Ölçümü", "Rapor Hazırlığı", "Kontrol / Onay", "Teslim"],
-  },
-  {
-    name: "Yapı Ruhsatı",
-    stages: [
-      "Evrak Toplama",
-      "Vekaletname Kontrolü",
-      "Belediyeye Başvuru",
-      "İnceleme",
-      "Eksik Evrak Tamamlama",
-      "Ruhsat Onayı",
-      "Ruhsat Teslimi",
-    ],
-  },
-  {
-    name: "Yapı Kullanma İzni (İskan)",
-    stages: [
-      "Evrak Toplama",
-      "Kurum Vizeleri",
-      "Belediyeye Başvuru",
-      "İnceleme",
-      "İskan Onayı",
-      "İskan Teslimi",
-    ],
-  },
-  { name: "Zemin Etüdü", stages: ["Saha Çalışması", "Laboratuvar", "Teslim"] },
-];
 
-export async function createOffice(officeName?: string) {
+export async function createOffice(_officeName?: string) {
   const u = auth().currentUser;
 
   if (!u) {
@@ -1206,112 +1181,28 @@ export async function createOffice(officeName?: string) {
     throw new Error("Ofis oluşturmak için e-posta adresi gerekli.");
   }
 
-  const invite = await getMyPlatformInvite();
-
-  if (!invite) {
-    throw new Error(
-      "Bu e-posta için Ruhsat360 ofis oluşturma yetkisi bulunmuyor."
+  // Ofis sunucuda platform davetinden kurulur: paket, kullanıcı sınırı ve
+  // erişim süresi davetten alınır, davet tek kullanımlıktır.
+  let officeId: string;
+  try {
+    const create = httpsCallable<Record<string, never>, { officeId: string }>(
+      functions(),
+      "createOfficeFromInvite"
     );
+    officeId = (await create({})).data.officeId;
+  } catch (err) {
+    const message = (err as { message?: string })?.message;
+    throw new Error(message || "Ofis oluşturulamadı.");
   }
 
-  const officeId = `office-${u.uid}`;
-  const cleanName =
-    invite.companyName?.trim() ||
-    officeName?.trim() ||
-    "Mimarlık Ofisi";
-
-  const createdAt = now();
-
-  const office: Office & {
-    id: string;
-    officeId: string;
-    slug: string;
-    ownerEmail?: string;
-    status: string;
-    plan: string;
-    subscriptionStatus: string;
-    accessStatus: string;
-    accessUntil?: string;
-    maxMembers?: number;
-    createdAt: string;
-    updatedAt: string;
-  } = {
-    id: officeId,
-    officeId,
-    name: cleanName,
-    slug:
-      cleanName
-        .toLowerCase()
-        .replace(/ğ/g, "g")
-        .replace(/ü/g, "u")
-        .replace(/ş/g, "s")
-        .replace(/ı/g, "i")
-        .replace(/ö/g, "o")
-        .replace(/ç/g, "c")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 48) || officeId,
-    ownerUid: u.uid,
-    ownerEmail: u.email,
-    status: "ACTIVE",
-    plan: invite.plan || "TRIAL",
-    subscriptionStatus: invite.accessStatus || "ACTIVE",
-    accessStatus: invite.accessStatus || "ACTIVE",
-    accessUntil: invite.accessUntil,
-    maxMembers: invite.maxMembers || MAX_MEMBERS,
-    createdAt,
-    updatedAt: createdAt,
-  };
-
-  const me: Member = {
-    uid: u.uid,
-    email: u.email,
-    displayName: u.displayName ?? u.email,
-    photoURL: u.photoURL ?? undefined,
-    role: "ADMIN",
-    createdAt,
-  };
-
-  await setDoc(doc(db(), "offices", officeId), stripUndefined(office));
-
-  await setDoc(doc(db(), "userOfficeIndex", u.uid), {
-    uid: u.uid,
-    email: u.email,
-    primaryOfficeId: officeId,
-    officeIds: [officeId],
-    offices: {
-      [officeId]: {
-        officeId,
-        role: "ADMIN",
-        status: "ACTIVE",
-      },
-    },
-    createdAt,
-    updatedAt: createdAt,
-  });
-
-  // Önce yönetici üyelik kaydı ayrı oluşturulur.
-  // Böylece sonraki alt koleksiyon yazımları Firestore Rules tarafından
-  // "ofis üyesi" olarak kabul edilir.
-  await setDoc(
-    doc(db(), "offices", officeId, "members", u.uid),
-    stripUndefined(me)
-  );
-
-  const batch = writeBatch(db());
-
-  for (let i = 0; i < DEFAULT_SERVICES.length; i++) {
-    const s = DEFAULT_SERVICES[i];
-    const id = uid();
-
-    batch.set(doc(db(), "offices", officeId, "serviceTypes", id), {
-      name: s.name,
-      order: i,
-      stages: s.stages.map((name) => ({ id: uid(), name })),
-    });
-  }
-
-  await batch.commit();
+  const [officeSnap, meSnap] = await Promise.all([
+    getDoc(doc(db(), "offices", officeId)),
+    getDoc(doc(db(), "offices", officeId, "members", u.uid)),
+  ]);
+  const office = officeSnap.exists()
+    ? ({ id: officeSnap.id, officeId, ...(officeSnap.data() as object) } as Office)
+    : null;
+  const me = meSnap.exists() ? (meSnap.data() as Member) : null;
 
   set({ office, me });
   startForMember(u, officeId);
@@ -1740,6 +1631,7 @@ async function notifyMembers(project: Project, text: string) {
       projectName: project.name,
       text,
       byName: who.name,
+      byUid: who.uid,
       read: false,
       at: now(),
     });
@@ -1835,6 +1727,7 @@ async function notifyUser(
       forUid,
       text,
       byName: who.name,
+      byUid: who.uid,
       read: false,
       at: now(),
       ...extra,
@@ -2082,7 +1975,11 @@ export async function addDocTemplate(
   const id = uid();
   await setDoc(
     officeDoc("docTemplates", id),
-    stripUndefined({ ...t, createdAt: now() })
+    stripUndefined({
+      ...t,
+      body: typeof t.body === "string" ? sanitizeTemplateHtml(t.body) : t.body,
+      createdAt: now(),
+    })
   );
   return id;
 }

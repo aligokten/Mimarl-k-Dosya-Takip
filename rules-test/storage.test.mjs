@@ -131,10 +131,21 @@ test("AÇIK: eski chat/ ve mevzuat/ yollarına yeni dosya yüklenemez", async ()
   await assertFails(storage.ref("mevzuat/yeni.pdf").put(PDF, { contentType: "application/pdf" }));
 });
 
-test("eski chat/ ve mevzuat/ dosyaları okunabilir ve silinebilir", async () => {
+test("AÇIK (H4): eski chat/ ve mevzuat/ dosyaları okunamaz, listelenemez, silinemez", async () => {
   await seedFile("chat/eski.pdf");
   await seedFile("mevzuat/eski.pdf");
   const storage = storageAs("emp");
-  await assertSucceeds(storage.ref("chat/eski.pdf").getMetadata());
-  await assertSucceeds(storage.ref("mevzuat/eski.pdf").delete());
+  await assertFails(storage.ref("chat/eski.pdf").getMetadata());
+  await assertFails(storage.ref("chat").listAll());
+  await assertFails(storage.ref("mevzuat/eski.pdf").delete());
+});
+
+test("AÇIK (H3): deneme süresi biten ofise dosya yüklenemez ve okunamaz", async () => {
+  await seedFile(docPath("o1"));
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { plan: "TRIAL", accessUntil: "2020-01-01" }, { merge: true });
+  });
+  const storage = storageAs("emp");
+  await assertFails(storage.ref(docPath("o1")).getMetadata());
+  await assertFails(storage.ref(docPath("o1", "yeni.pdf")).put(PDF, { contentType: "application/pdf" }));
 });
