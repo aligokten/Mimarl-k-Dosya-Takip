@@ -21,7 +21,7 @@ const LIVE_FIREBASE_CONFIG: FirebaseConfig = {
 
 // App Check (reCAPTCHA Enterprise) site anahtarı — gizli değildir; alan adına
 // bağlıdır. Boşsa App Check başlatılmaz.
-export const LIVE_APP_CHECK_SITE_KEY = "";
+export const LIVE_APP_CHECK_SITE_KEY = "6Ld_0DguAAAAAGu1slgb_fW3QnFBlItNtxNvsWHA";
 
 const STAGING_FIREBASE_CONFIG: FirebaseConfig = {
   apiKey: "AIzaSyAdMzeP6GRILD0icD2QCbZrLhBLrbAVpeo",
