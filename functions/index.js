@@ -427,6 +427,48 @@ exports.sendDateReminders = onSchedule(
   }
 );
 
+// ---------------------------------------------------------------------------
+// İstek sınırı (rateLimits/{anahtar}: sabit pencere sayacı). Koleksiyon
+// istemcilere kapalıdır (Firestore kurallarında eşleşen yol yok).
+// ---------------------------------------------------------------------------
+async function consumeRateLimit(key, limit, windowSeconds) {
+  const id = crypto.createHash("sha256").update(key).digest("hex");
+  const ref = db.collection("rateLimits").doc(id);
+  const nowMs = Date.now();
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() : null;
+    const windowStart = data ? Number(data.windowStart) || 0 : 0;
+    if (!data || nowMs - windowStart >= windowSeconds * 1000) {
+      tx.set(ref, {
+        windowStart: nowMs,
+        count: 1,
+        expiresAt: new Date(nowMs + windowSeconds * 1000),
+      });
+      return true;
+    }
+    if ((Number(data.count) || 0) >= limit) return false;
+    tx.update(ref, { count: FieldValue.increment(1) });
+    return true;
+  });
+}
+
+// Google ön yüzü gerçek istemci adresini X-Forwarded-For'un sonuna ekler;
+// istemcinin gönderdiği önceki değerlere güvenilmez.
+function clientIp(req) {
+  const parts = String(req.headers["x-forwarded-for"] || "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts[parts.length - 1] || req.ip || "unknown";
+}
+
+// Web formu başvuru sınırları
+const INVITE_LIMIT_PER_IP_HOUR = 5;
+const INVITE_LIMIT_PER_EMAIL_DAY = 3;
+// Tüm form için günlük üst sınır (e-posta köprüsünün kötüye kullanımına karşı).
+const INVITE_LIMIT_GLOBAL_DAY = 200;
+
 exports.createWebsitePlatformInvite = onRequest(
   {
     region: "europe-west1",
@@ -449,6 +491,12 @@ exports.createWebsitePlatformInvite = onRequest(
       return;
     }
 
+    // Yalnızca izinli sitelerden gelen form gönderimleri.
+    if (!ALLOWED_ORIGINS.has(String(req.headers.origin || ""))) {
+      res.status(403).json({ ok: false, message: "İzin verilmeyen kaynak." });
+      return;
+    }
+
     try {
       const body =
         typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
@@ -461,6 +509,12 @@ exports.createWebsitePlatformInvite = onRequest(
       const source = cleanText(body.source || "ruhsat360.com", 80);
       const kvkkConsent = body.kvkkConsent === true;
       const kvkkConsentAt = cleanText(body.kvkkConsentAt, 80);
+
+      // Bot tuzağı: formda gizli "website" alanı doluysa sessizce kabul et.
+      if (cleanText(body.website, 200)) {
+        res.status(200).json({ ok: true, message: "Başvurunuz alındı." });
+        return;
+      }
 
       if (!companyName) {
         res.status(400).json({
@@ -482,6 +536,23 @@ exports.createWebsitePlatformInvite = onRequest(
         res.status(400).json({
           ok: false,
           message: "KVKK açık rıza onayı zorunludur.",
+        });
+        return;
+      }
+
+      const ipAllowed = await consumeRateLimit(
+        `invite-ip:${clientIp(req)}`, INVITE_LIMIT_PER_IP_HOUR, 60 * 60
+      );
+      const emailAllowed =
+        ipAllowed &&
+        (await consumeRateLimit(`invite-email:${email}`, INVITE_LIMIT_PER_EMAIL_DAY, 24 * 60 * 60));
+      const globalAllowed =
+        emailAllowed &&
+        (await consumeRateLimit("invite-global", INVITE_LIMIT_GLOBAL_DAY, 24 * 60 * 60));
+      if (!globalAllowed) {
+        res.status(429).json({
+          ok: false,
+          message: "Çok fazla başvuru yapıldı. Lütfen daha sonra tekrar deneyin.",
         });
         return;
       }
@@ -539,10 +610,28 @@ exports.createWebsitePlatformInvite = onRequest(
         updatedAt: now,
       };
 
-      await db.runTransaction(async (tx) => {
-        tx.set(inviteRef, inviteData, { merge: true });
+      // Var olan davet (kullanılmış ya da süresi işleyen) formdan yeniden
+      // yazılamaz; aksi halde deneme süresi sınırsız uzatılabilirdi.
+      const existing = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(inviteRef);
+        if (snap.exists) {
+          tx.set(leadRef, { ...leadData, status: "DUPLICATE_INVITE", emailStatus: "SKIPPED" });
+          return true;
+        }
+        tx.set(inviteRef, inviteData);
         tx.set(leadRef, leadData);
+        return false;
       });
+
+      if (existing) {
+        res.status(200).json({
+          ok: true,
+          message: "Başvurunuz alındı. Bu e-posta için daha önce davet oluşturulmuş; giriş için e-postanızı kontrol edin.",
+          email,
+          companyName,
+        });
+        return;
+      }
 
       let emailStatus = "NOT_SENT";
       let emailError = null;
@@ -617,7 +706,6 @@ exports.createWebsitePlatformInvite = onRequest(
         companyName,
         accessUntil,
         emailStatus,
-        emailError,
       });
     } catch (error) {
       console.error("createWebsitePlatformInvite failed:", error);
