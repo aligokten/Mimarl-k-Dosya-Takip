@@ -213,6 +213,97 @@ final class SessionStore {
         self.member = member
     }
 
+    // MARK: - Hesap silme
+
+    enum AccountDeletionResult {
+        case deleted
+        /// Ofisin başka yöneticisi yok; ofis de silinecek, ad yazılarak onaylanmalı.
+        case needsOfficeConfirmation(officeName: String, memberCount: Int)
+    }
+
+    /// Hesap e-posta/şifreyle mi açılmış (yeniden doğrulamada şifre sorulur)?
+    var usesPasswordSignIn: Bool {
+        Auth.auth().currentUser?.providerData.contains { $0.providerID == "password" } ?? false
+    }
+
+    var currentEmail: String? { Auth.auth().currentUser?.email }
+
+    /// Hesap silme gibi hassas işlemlerden önce kimliği yeniden doğrular.
+    func reauthenticate(password: String?) async throws {
+        guard let user = Auth.auth().currentUser else { throw SignInError("Oturum bulunamadı.") }
+        let credential: AuthCredential
+        if usesPasswordSignIn {
+            guard let password, !password.isEmpty, let email = user.email else {
+                throw SignInError("Şifrenizi girin.")
+            }
+            credential = EmailAuthProvider.credential(withEmail: email, password: password)
+        } else {
+            guard let presenter = Self.presentationAnchor() else {
+                throw SignInError("Giriş penceresi açılamadı.")
+            }
+            let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
+            guard let idToken = result.user.idToken?.tokenString else {
+                throw SignInError("Google doğrulaması tamamlanamadı.")
+            }
+            credential = GoogleAuthProvider.credential(
+                withIDToken: idToken,
+                accessToken: result.user.accessToken.tokenString
+            )
+        }
+        do {
+            try await user.reauthenticate(with: credential)
+        } catch {
+            let code = (error as NSError).code
+            if code == AuthErrorCode.wrongPassword.rawValue || code == AuthErrorCode.invalidCredential.rawValue {
+                throw SignInError("Şifre hatalı.")
+            }
+            if code == AuthErrorCode.userMismatch.rawValue {
+                throw SignInError("Bu hesapla giriş yapmış olduğunuz Google hesabını seçin.")
+            }
+            throw SignInError("Kimlik doğrulanamadı: \(error.localizedDescription)")
+        }
+        // Sunucunun yeni giriş zamanını görmesi için kimlik belirteci yenilenir.
+        _ = try await user.getIDTokenResult(forcingRefresh: true)
+    }
+
+    /// Hesabı sunucuda siler (deleteMyAccount). Ofis de silinecekse önce
+    /// `needsOfficeConfirmation` döner; ofis adıyla tekrar çağrılmalıdır.
+    func deleteAccount(confirmOfficeName: String? = nil) async throws -> AccountDeletionResult {
+        var payload: [String: Any] = [:]
+        if let confirmOfficeName {
+            payload = ["deleteOffice": true, "confirmOfficeName": confirmOfficeName]
+        }
+        do {
+            _ = try await Functions.functions(region: functionsRegion)
+                .httpsCallable("deleteMyAccount")
+                .call(payload)
+        } catch {
+            let nsError = error as NSError
+            guard nsError.domain == FunctionsErrorDomain else {
+                throw SignInError("Hesap silinemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.")
+            }
+            let details = nsError.userInfo[FunctionsErrorDetailsKey] as? [String: Any]
+            switch details?["reason"] as? String {
+            case "OFFICE_DELETE_REQUIRED":
+                return .needsOfficeConfirmation(
+                    officeName: details?["officeName"] as? String ?? "",
+                    memberCount: details?["memberCount"] as? Int ?? 0
+                )
+            case "REAUTH_REQUIRED":
+                throw SignInError("Güvenlik için kimliğinizi yeniden doğrulayıp tekrar deneyin.")
+            default:
+                throw SignInError(nsError.localizedDescription)
+            }
+        }
+
+        // Hesap sunucuda silindi; yerel oturumu ve cihaz kaydını temizle.
+        await PushManager.shared.disable()
+        officeData.stop()
+        GIDSignIn.sharedInstance.signOut()
+        try? Auth.auth().signOut()
+        return .deleted
+    }
+
     // MARK: - Yardımcılar
 
     #if canImport(UIKit)

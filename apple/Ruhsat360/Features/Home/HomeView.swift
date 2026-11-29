@@ -28,6 +28,7 @@ struct AccountView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark.rawValue
+    @State private var showDelete = false
 
     var body: some View {
         NavigationStack {
@@ -61,11 +62,19 @@ struct AccountView: View {
                         session.signOut()
                     }
                 }
+                Section {
+                    Button("Hesabı Sil", role: .destructive) { showDelete = true }
+                } footer: {
+                    Text("Hesabınızı ve kişisel verilerinizi kalıcı olarak siler.")
+                }
                 }
                 .glassRow()
             }
             .formStyle(.grouped)
             .brandBackground()
+            .sheet(isPresented: $showDelete) {
+                DeleteAccountView()
+            }
             .navigationTitle("Hesap")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

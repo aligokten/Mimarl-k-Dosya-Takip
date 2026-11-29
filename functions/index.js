@@ -1220,3 +1220,180 @@ exports.pushOnNotification = onDocumentCreated(
     await Promise.all(stale.map((ref) => ref.delete().catch(() => {})));
   }
 );
+
+// ---------------------------------------------------------------------------
+// Hesap silme (App Store 5.1.1(v), KVKK silme talebi)
+// ---------------------------------------------------------------------------
+// Kullanıcı kendi hesabını siler:
+//  - Üye olduğu her ofisten üyelik kaydı ve kendisine ait bildirimler silinir.
+//  - Ofis sahibiyse ve ofiste başka yönetici varsa sahiplik en eski yöneticiye
+//    devredilir; başka yönetici yoksa ofis tüm verisiyle silinir. Bu durumda
+//    istemci, ofis adını yazarak ayrıca onay vermek zorundadır.
+//  - Cihaz kayıtları, ofis dizini ve Firebase Auth hesabı silinir.
+// Proje hareketlerindeki geçmiş ad kayıtları ofisin iş kaydı olarak kalır.
+// Çalınmış bir oturumla silmeyi önlemek için yakın zamanda yeniden giriş
+// yapılmış olması istenir.
+
+const RECENT_AUTH_SECONDS = 10 * 60;
+
+async function deleteQueryInBatches(query) {
+  for (;;) {
+    const snap = await query.limit(400).get();
+    if (snap.empty) return;
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
+// Kullanıcının ofis dizininden bir ofisi çıkarır; ofis kalmazsa dizini siler.
+async function removeOfficeFromIndex(uid, officeId) {
+  const ref = db.collection("userOfficeIndex").doc(uid);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return;
+    const data = snap.data() || {};
+    const remaining = (data.officeIds || []).filter((id) => id !== officeId);
+    if (remaining.length === 0) {
+      tx.delete(ref);
+      return;
+    }
+    const update = {
+      officeIds: remaining,
+      [`offices.${officeId}`]: FieldValue.delete(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (data.primaryOfficeId === officeId) update.primaryOfficeId = remaining[0];
+    tx.update(ref, update);
+  });
+}
+
+async function deleteOfficeCompletely(officeId) {
+  const officeRef = db.collection("offices").doc(officeId);
+  const members = await officeRef.collection("members").select().get();
+  for (const m of members.docs) {
+    await removeOfficeFromIndex(m.id, officeId);
+  }
+  await deleteQueryInBatches(db.collection("publicShares").where("officeId", "==", officeId));
+  await deleteQueryInBatches(db.collection("employeeInvites").where("officeId", "==", officeId));
+  try {
+    await admin.storage().bucket().deleteFiles({ prefix: `offices/${officeId}/` });
+  } catch (err) {
+    console.error("Ofis dosyaları silinemedi", officeId, err && err.message);
+  }
+  await db.recursiveDelete(officeRef);
+}
+
+exports.deleteMyAccount = onCall(
+  { region: "europe-west1", maxInstances: 5, timeoutSeconds: 300 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    }
+    const uid = request.auth.uid;
+    const email = cleanEmail(request.auth.token.email);
+    const data = request.data || {};
+
+    const authTime = Number(request.auth.token.auth_time) || 0;
+    if (Date.now() / 1000 - authTime > RECENT_AUTH_SECONDS) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Güvenlik için hesabı silmeden önce yeniden giriş yapın.",
+        { reason: "REAUTH_REQUIRED" }
+      );
+    }
+
+    if ((await db.collection("platformAdmins").doc(uid).get()).exists) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Platform yöneticisi hesabı uygulamadan silinemez.",
+        { reason: "PLATFORM_ADMIN" }
+      );
+    }
+
+    const indexSnap = await db.collection("userOfficeIndex").doc(uid).get();
+    const officeIds = new Set((indexSnap.exists && indexSnap.data().officeIds) || []);
+    // Dizinde eksik kalmış üyelikleri de yakala (dizin esas kaynaktır; bu
+    // sorgu için koleksiyon grubu dizini yoksa yalnızca dizine güvenilir).
+    try {
+      const memberships = await db.collectionGroup("members").where("uid", "==", uid).get();
+      memberships.docs.forEach((d) => {
+        const officeRef = d.ref.parent.parent;
+        if (officeRef && officeRef.parent.id === "offices") officeIds.add(officeRef.id);
+      });
+    } catch (err) {
+      console.warn("Üyelik taraması yapılamadı", err && err.message);
+    }
+
+    // Önce hangi ofislerin silineceğini belirle; onay eksikse hiçbir şeye dokunma.
+    const plan = [];
+    for (const officeId of officeIds) {
+      const officeRef = db.collection("offices").doc(officeId);
+      const officeSnap = await officeRef.get();
+      if (!officeSnap.exists) {
+        plan.push({ officeId, action: "missing" });
+        continue;
+      }
+      const office = officeSnap.data() || {};
+      if (office.ownerUid !== uid) {
+        plan.push({ officeId, action: "leave" });
+        continue;
+      }
+      const admins = (await officeRef.collection("members").where("role", "==", "ADMIN").get()).docs
+        .filter((d) => d.id !== uid)
+        .sort((a, b) => String(a.get("createdAt") || "").localeCompare(String(b.get("createdAt") || "")));
+      if (admins.length > 0) {
+        plan.push({ officeId, action: "transfer", to: admins[0] });
+        continue;
+      }
+      const confirmed =
+        data.deleteOffice === true &&
+        cleanText(data.confirmOfficeName, 200).toLocaleLowerCase("tr-TR") ===
+          cleanText(office.name, 200).toLocaleLowerCase("tr-TR");
+      if (!confirmed) {
+        const memberCount = (await officeRef.collection("members").select().get()).size;
+        throw new HttpsError(
+          "failed-precondition",
+          `"${office.name}" ofisinin başka yöneticisi yok. Hesabınızla birlikte ofis ve tüm verileri silinecek.`,
+          { reason: "OFFICE_DELETE_REQUIRED", officeId, officeName: office.name || "", memberCount }
+        );
+      }
+      plan.push({ officeId, action: "delete" });
+    }
+
+    const deletedOffices = [];
+    for (const step of plan) {
+      const officeRef = db.collection("offices").doc(step.officeId);
+      if (step.action === "delete") {
+        await deleteOfficeCompletely(step.officeId);
+        deletedOffices.push(step.officeId);
+        continue;
+      }
+      if (step.action === "transfer") {
+        await officeRef.update({
+          ownerUid: step.to.id,
+          ownerEmail: step.to.get("email") || null,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      if (step.action !== "missing") {
+        await officeRef.collection("members").doc(uid).delete();
+        await deleteQueryInBatches(officeRef.collection("notifications").where("forUid", "==", uid));
+      }
+    }
+
+    await db.collection("userOfficeIndex").doc(uid).delete();
+    await db.collection("members").doc(uid).delete();
+    await db.recursiveDelete(db.collection("userDevices").doc(uid));
+    if (email) await db.collection("employeeInvites").doc(email).delete();
+
+    try {
+      await admin.auth().deleteUser(uid);
+    } catch (err) {
+      if (!err || err.code !== "auth/user-not-found") throw err;
+    }
+
+    console.log("Hesap silindi", uid, { offices: [...officeIds], deletedOffices });
+    return { deleted: true, deletedOffices };
+  }
+);

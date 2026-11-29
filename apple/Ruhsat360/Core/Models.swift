@@ -7,9 +7,11 @@ struct Office: Equatable {
     let plan: String?
     let accessStatus: String?
     let subscriptionStatus: String?
+    let ownerUid: String?
 
     init(id: String, data: [String: Any]) {
         self.id = id
+        ownerUid = data["ownerUid"] as? String
         name = data["name"] as? String ?? "Ofis"
         plan = data["plan"] as? String
         accessStatus = data["accessStatus"] as? String

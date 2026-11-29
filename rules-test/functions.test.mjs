@@ -384,3 +384,132 @@ test("evrak: başka proje veya ofis yolu reddedilir", async () => {
     "invalid-argument"
   );
 });
+
+// ---------------------------------------------------------------------------
+// deleteMyAccount
+// ---------------------------------------------------------------------------
+
+async function accountCaller(email, { role = "STAFF", owner = false } = {}) {
+  const app = initializeApp({ apiKey: "demo-key", projectId: PROJECT_ID, appId: "demo-app" }, `d-${apps.length}`);
+  apps.push(app);
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  const fns = getFunctions(app, "europe-west1");
+  connectFunctionsEmulator(fns, "127.0.0.1", 5001);
+  const cred = await createUserWithEmailAndPassword(auth, email, "Sifre123");
+  const uid = cred.user.uid;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, `offices/o1/members/${uid}`), {
+      uid, email, displayName: "Silinecek", role, createdAt: "2026-11-10T10:00:00.000Z",
+    });
+    await setDoc(doc(db, `userOfficeIndex/${uid}`), {
+      uid, email, primaryOfficeId: "o1", officeIds: ["o1"],
+      offices: { o1: { officeId: "o1", role, status: "ACTIVE" } },
+    });
+    await setDoc(doc(db, `userDevices/${uid}/tokens/t1`), { token: "x", platform: "ios", updatedAt: "2026-11-10" });
+    await setDoc(doc(db, "offices/o1/notifications/n-me"), { forUid: uid, text: "bana", read: false });
+    await setDoc(doc(db, "offices/o1/notifications/n-other"), { forUid: "owner", text: "başkasına", read: false });
+    if (owner) {
+      await setDoc(doc(db, "offices/o1"), { ownerUid: uid, ownerEmail: email }, { merge: true });
+    }
+  });
+  return { uid, call: (data = {}) => httpsCallable(fns, "deleteMyAccount")(data) };
+}
+
+async function authUserExists(uid) {
+  const res = await fetch(
+    `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:lookup`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
+      body: JSON.stringify({ localId: [uid] }),
+    }
+  );
+  const body = await res.json();
+  return Array.isArray(body.users) && body.users.length > 0;
+}
+
+test("hesap silme: personel kendi hesabını siler, ofis verisi kalır", async () => {
+  const me = await accountCaller("personel@x.com");
+  const res = await me.call();
+  assert.equal(res.data.deleted, true);
+  assert.deepEqual(res.data.deletedOffices, []);
+
+  assert.equal(await adminGet(`offices/o1/members/${me.uid}`), null);
+  assert.equal(await adminGet(`userOfficeIndex/${me.uid}`), null);
+  assert.equal(await adminGet(`userDevices/${me.uid}/tokens/t1`), null);
+  assert.equal(await adminGet("offices/o1/notifications/n-me"), null);
+  assert.notEqual(await adminGet("offices/o1/notifications/n-other"), null);
+  assert.notEqual(await adminGet("offices/o1/projects/p1"), null);
+  assert.notEqual(await adminGet("offices/o1/members/owner"), null);
+  assert.equal(await authUserExists(me.uid), false);
+});
+
+test("hesap silme: başka yönetici varsa sahiplik devredilir, ofis silinmez", async () => {
+  const me = await accountCaller("sahip@x.com", { role: "ADMIN", owner: true });
+  await me.call();
+  const office = await adminGet("offices/o1");
+  assert.equal(office.ownerUid, "owner");
+  assert.equal(office.ownerEmail, "owner@x.com");
+  assert.equal(await adminGet(`offices/o1/members/${me.uid}`), null);
+  assert.notEqual(await adminGet("offices/o1/projects/p1"), null);
+});
+
+test("hesap silme: tek yönetici sahip onaysız/yanlış adla ofisi silemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/members/owner"), { uid: "owner", email: "owner@x.com", role: "STAFF" });
+  });
+  const me = await accountCaller("sahip@x.com", { role: "ADMIN", owner: true });
+  await assert.rejects(me.call(), (err) => {
+    assert.equal(err.code, "functions/failed-precondition");
+    assert.equal(err.details.reason, "OFFICE_DELETE_REQUIRED");
+    assert.equal(err.details.officeName, "Test Ofis");
+    assert.equal(err.details.memberCount, 2);
+    return true;
+  });
+  await expectCode(me.call({ deleteOffice: true, confirmOfficeName: "Başka Ofis" }), "failed-precondition");
+  assert.notEqual(await adminGet("offices/o1"), null);
+  assert.notEqual(await adminGet(`offices/o1/members/${me.uid}`), null);
+  assert.equal(await authUserExists(me.uid), true);
+});
+
+test("hesap silme: tek yönetici sahip ofis adını onaylayınca ofis tüm verisiyle silinir", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "offices/o1/members/owner"), { uid: "owner", email: "owner@x.com", role: "STAFF" });
+    await setDoc(doc(db, "userOfficeIndex/owner"), {
+      uid: "owner", primaryOfficeId: "o1", officeIds: ["o1", "o2"],
+      offices: { o1: { officeId: "o1" }, o2: { officeId: "o2" } },
+    });
+    await setDoc(doc(db, "publicShares/tok1"), { officeId: "o1", token: "tok1" });
+    await setDoc(doc(db, "publicShares/tokx"), { officeId: "o2", token: "tokx" });
+    await setDoc(doc(db, "offices/o1/projects/p1/activities/a1"), { text: "eski" });
+  });
+  const me = await accountCaller("sahip@x.com", { role: "ADMIN", owner: true });
+  const res = await me.call({ deleteOffice: true, confirmOfficeName: "test ofis" });
+  assert.deepEqual(res.data.deletedOffices, ["o1"]);
+
+  assert.equal(await adminGet("offices/o1"), null);
+  assert.equal(await adminGet("offices/o1/projects/p1"), null);
+  assert.equal(await adminGet("offices/o1/projects/p1/activities/a1"), null);
+  assert.equal(await adminGet("offices/o1/members/owner"), null);
+  assert.equal(await adminGet("employeeInvites/yeni@x.com"), null);
+  assert.equal(await adminGet("publicShares/tok1"), null);
+  assert.notEqual(await adminGet("publicShares/tokx"), null);
+
+  const otherIndex = await adminGet("userOfficeIndex/owner");
+  assert.deepEqual(otherIndex.officeIds, ["o2"]);
+  assert.equal(otherIndex.primaryOfficeId, "o2");
+  assert.equal(otherIndex.offices.o1, undefined);
+  assert.equal(await authUserExists(me.uid), false);
+});
+
+test("hesap silme: platform yöneticisi reddedilir", async () => {
+  const me = await accountCaller("platform@x.com");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `platformAdmins/${me.uid}`), { email: "platform@x.com" });
+  });
+  await expectCode(me.call(), "failed-precondition");
+  assert.equal(await authUserExists(me.uid), true);
+});
