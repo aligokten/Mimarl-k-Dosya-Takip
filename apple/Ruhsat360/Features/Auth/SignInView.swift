@@ -89,6 +89,9 @@ struct SignInView: View {
                 }
                 .buttonStyle(.brandSecondary)
                 .disabled(busy)
+
+                LegalFooter()
+                    .padding(.top, 6)
             }
             .glassCard(cornerRadius: 28, padding: 28)
             .frame(maxWidth: 460)

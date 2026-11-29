@@ -80,6 +80,12 @@ struct AccountView: View {
                         Text("Apple hesabınızı bağlarsanız uygulamaya Apple ile de giriş yapabilirsiniz.")
                     }
                 }
+                Section("Yasal ve destek") {
+                    Link(destination: LegalLinks.privacy) { Label("Gizlilik Politikası", systemImage: "hand.raised") }
+                    Link(destination: LegalLinks.kvkk) { Label("KVKK Aydınlatma Metni", systemImage: "doc.text") }
+                    Link(destination: LegalLinks.terms) { Label("Kullanım Şartları", systemImage: "doc.plaintext") }
+                    Link(destination: LegalLinks.support) { Label("Destek: info@ruhsat360.com", systemImage: "envelope") }
+                }
                 Section("Görünüm") {
                     Picker("Tema", selection: $appearance) {
                         ForEach(AppearancePreference.allCases) { item in
