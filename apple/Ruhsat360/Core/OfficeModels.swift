@@ -226,14 +226,26 @@ struct ProjectDocument: Identifiable {
     let url: URL?
     let physicalLocation: String?
     let expiryDate: String?
+    let contentType: String?
+    let storagePath: String?
 
     init(data: [String: Any]) {
         id = field(data, "id") ?? UUID().uuidString
         name = field(data, "name") ?? "Evrak"
+        contentType = field(data, "contentType")
+        storagePath = field(data, "storagePath")
         kind = field(data, "kind")
         url = field(data, "url").flatMap(URL.init(string:))
         physicalLocation = field(data, "physicalLocation")
         expiryDate = field(data, "expiryDate")
+    }
+
+    var isPDF: Bool {
+        contentType == "application/pdf" || url?.path.lowercased().hasSuffix(".pdf") == true || name.lowercased().hasSuffix(".pdf")
+    }
+
+    var isImage: Bool {
+        contentType?.hasPrefix("image/") == true
     }
 
     var kindLabel: String {

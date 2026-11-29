@@ -1070,3 +1070,81 @@ exports.addProjectNote = onCall(PROJECT_REGION, async (request) => {
   });
   return { noteId: note.id };
 });
+
+// Proje evrakı: dosya istemciden Storage'a (offices/{o}/projects/{p}/documents/)
+// yüklenir (Storage kuralları ofis üyeliğini, türü ve boyutu denetler); bu
+// fonksiyon evrak kaydını web panelindeki gibi projeye ekler (hareket +
+// bildirim). Kayıtta kalıcı indirme bağlantısı tutulmaz: dosya her açılışta
+// Storage kurallarıyla yeniden yetkilendirilir (storagePath üzerinden).
+const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+
+exports.addProjectDocument = onCall(PROJECT_REGION, async (request) => {
+  const data = request.data || {};
+  const officeId = cleanText(data.officeId, 200);
+  const projectId = cleanText(data.projectId, 200);
+  const storagePath = cleanText(data.storagePath, 500);
+  const name = cleanText(data.name, 200);
+  const contentType = cleanText(data.contentType, 100).toLowerCase();
+  const size = Number(data.size) || 0;
+  const projectServiceId = cleanText(data.projectServiceId, 200);
+
+  if (!projectId || !storagePath || !name) {
+    throw new HttpsError("invalid-argument", "Proje, dosya ve evrak adı gerekli.");
+  }
+  const prefix = `offices/${officeId}/projects/${projectId}/documents/`;
+  const fileName = storagePath.slice(prefix.length);
+  if (!storagePath.startsWith(prefix) || !fileName || fileName.includes("/") || storagePath.includes("..")) {
+    throw new HttpsError("invalid-argument", "Geçersiz dosya yolu.");
+  }
+  if (!(contentType === "application/pdf" || contentType.startsWith("image/"))) {
+    throw new HttpsError("invalid-argument", "Yalnızca PDF ve görsel evrak eklenebilir.");
+  }
+  if (size <= 0 || size >= MAX_DOCUMENT_BYTES) {
+    throw new HttpsError("invalid-argument", "Evrak boyutu 25 MB'tan küçük olmalı.");
+  }
+
+  const { uid, name: whoName, office, officeRef } = await requireOfficeMember(request, officeId);
+  const who = { uid, name: whoName };
+
+  const document = {
+    id: crypto.randomUUID(),
+    name,
+    kind: "DIJITAL",
+    storagePath,
+    contentType,
+    size,
+    createdAt: new Date().toISOString(),
+  };
+  if (projectServiceId) document.projectServiceId = projectServiceId;
+
+  const projectRef = officeRef.collection("projects").doc(projectId);
+  const project = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(projectRef);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Proje bulunamadı.");
+    }
+    const current = snap.data() || {};
+    const documents = Array.isArray(current.documents) ? current.documents : [];
+    if (documents.some((d) => d && d.storagePath === storagePath)) {
+      return null; // aynı dosya zaten kayıtlı
+    }
+    const nextDocuments = [...documents, document];
+    tx.update(projectRef, { documents: nextDocuments, updatedAt: document.createdAt });
+    return { id: snap.id, ...current, documents: nextDocuments, updatedAt: document.createdAt };
+  });
+
+  if (!project) {
+    return { documentId: null, duplicate: true };
+  }
+
+  await afterProjectChange({
+    officeRef,
+    officeId,
+    office,
+    who,
+    project,
+    type: "EVRAK_YUKLENDI",
+    text: `"${name}" evrakı eklendi`,
+  });
+  return { documentId: document.id, duplicate: false };
+});

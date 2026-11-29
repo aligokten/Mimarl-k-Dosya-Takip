@@ -48,6 +48,11 @@ export interface ProjectDocument {
   kind: DocumentKind;
   url?: string;
   previewUrl?: string; // Drive gömülü önizleme (iframe) — eski kayıtlarda yok
+  // Ofis ortak alanındaki (Firebase Storage) evrak: kalıcı bağlantı tutulmaz,
+  // açılırken Storage kurallarıyla yetkilendirilmiş bağlantı alınır.
+  storagePath?: string;
+  contentType?: string;
+  size?: number;
   physicalLocation?: string;
   projectServiceId?: string;
   // Geçerlilik tarihi: tanımsız = henüz belirlenmedi, null = süresiz,

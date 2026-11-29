@@ -8,6 +8,7 @@ import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from "firebase/functions";
+import { getStorage, connectStorageEmulator, ref, uploadBytes } from "firebase/storage";
 import { doc, getDoc, setDoc, collection, getDocs } from "firebase/firestore";
 
 const PROJECT_ID = "demo-ruhsat360";
@@ -223,8 +224,16 @@ async function staffCaller(email = "personel@x.com", { member = true } = {}) {
       });
     });
   }
+  const storage = getStorage(app, "gs://demo-ruhsat360.appspot.com");
+  connectStorageEmulator(storage, "127.0.0.1", 9199);
   return {
     uid: cred.user.uid,
+    upload: (path, contentType = "application/pdf") =>
+      uploadBytes(ref(storage, path), new Uint8Array([0x25, 0x50, 0x44, 0x46]), { contentType }),
+    addDocument: (data) =>
+      httpsCallable(fns, "addProjectDocument")({
+        officeId: "o1", projectId: "p1", contentType: "application/pdf", size: 4, ...data,
+      }),
     stage: (data) => httpsCallable(fns, "setProjectStage")({ officeId: "o1", projectId: "p1", serviceId: "s1", ...data }),
     note: (text) => httpsCallable(fns, "addProjectNote")({ officeId: "o1", projectId: "p1", text }),
   };
@@ -316,4 +325,62 @@ test("not eklenir; hareket ve bildirim yazılır", async () => {
 test("boş not reddedilir", async () => {
   const me = await staffCaller();
   await expectCode(me.note("   "), "invalid-argument");
+});
+
+test("evrak: yüklenen dosya projeye kaydedilir; hareket ve bildirim yazılır", async () => {
+  const me = await staffCaller();
+  const path = "offices/o1/projects/p1/documents/ruhsat-basvuru.pdf";
+  await me.upload(path);
+  const res = await me.addDocument({ storagePath: path, name: "Ruhsat başvurusu" });
+  assert.ok(res.data.documentId);
+
+  const project = await adminGet("offices/o1/projects/p1");
+  assert.equal(project.documents.length, 1);
+  const saved = project.documents[0];
+  assert.equal(saved.name, "Ruhsat başvurusu");
+  assert.equal(saved.kind, "DIJITAL");
+  assert.equal(saved.storagePath, path);
+  assert.equal(saved.contentType, "application/pdf");
+  assert.equal(saved.size, 4);
+  assert.equal(saved.url, undefined, "kalıcı indirme bağlantısı tutulmamalı");
+
+  const acts = await listDocs("offices/o1/projects/p1/activities");
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].type, "EVRAK_YUKLENDI");
+  assert.equal(acts[0].text, '"Ruhsat başvurusu" evrakı eklendi');
+  assert.equal((await listDocs("offices/o1/notifications"))[0].forUid, "owner");
+});
+
+test("evrak: aynı dosya ikinci kez kaydedilmez", async () => {
+  const me = await staffCaller();
+  const path = "offices/o1/projects/p1/documents/tekrar.pdf";
+  await me.upload(path);
+  await me.addDocument({ storagePath: path, name: "Evrak" });
+  const second = await me.addDocument({ storagePath: path, name: "Evrak" });
+  assert.equal(second.data.duplicate, true);
+  assert.equal((await adminGet("offices/o1/projects/p1")).documents.length, 1);
+});
+
+test("evrak: izin verilmeyen tür ve boyut reddedilir", async () => {
+  const me = await staffCaller();
+  const path = "offices/o1/projects/p1/documents/x.html";
+  await expectCode(me.addDocument({ storagePath: path, name: "X", contentType: "text/html" }), "invalid-argument");
+  await expectCode(me.addDocument({ storagePath: path, name: "X", size: 30 * 1024 * 1024 }), "invalid-argument");
+  await expectCode(me.addDocument({ storagePath: path, name: "X", size: 0 }), "invalid-argument");
+});
+
+test("evrak: başka proje veya ofis yolu reddedilir", async () => {
+  const me = await staffCaller();
+  await expectCode(
+    me.addDocument({ storagePath: "offices/o2/projects/p1/documents/x.pdf", name: "X" }),
+    "invalid-argument"
+  );
+  await expectCode(
+    me.addDocument({ storagePath: "offices/o1/projects/p1/documents/../../p2/documents/x.pdf", name: "X" }),
+    "invalid-argument"
+  );
+  await expectCode(
+    me.addDocument({ storagePath: "offices/o1/projects/p1/documents/alt/x.pdf", name: "X" }),
+    "invalid-argument"
+  );
 });
