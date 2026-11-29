@@ -29,6 +29,9 @@ final class SessionStore {
     private(set) var office: Office?
     private(set) var member: Member?
 
+    /// Ofisin anlık verileri (projeler, hizmet türleri, kişiler).
+    let officeData = OfficeStore()
+
     /// Cloud Functions bölgesi (functions/index.js ile aynı).
     private let functionsRegion = "europe-west1"
 
@@ -50,6 +53,7 @@ final class SessionStore {
 
     private func authChanged(_ user: User?) async {
         guard let user else {
+            officeData.stop()
             office = nil
             member = nil
             phase = .signedOut
@@ -91,7 +95,13 @@ final class SessionStore {
             let office = Office(id: officeId, data: officeData)
             self.office = office
             self.member = Member(uid: user.uid, data: memberData)
-            phase = office.isActive ? .ready : .inactive(officeName: office.name)
+            if office.isActive {
+                self.officeData.start(officeId: officeId)
+                phase = .ready
+            } else {
+                self.officeData.stop()
+                phase = .inactive(officeName: office.name)
+            }
         } catch {
             // Erişim reddi (ör. ofis aktif değilken üyelik okuması) ya da ağ hatası.
             phase = .failed("Ofis bilgileri yüklenemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.\n(\(error.localizedDescription))")
@@ -170,6 +180,7 @@ final class SessionStore {
     }
 
     func signOut() {
+        officeData.stop()
         GIDSignIn.sharedInstance.signOut()
         try? Auth.auth().signOut()
     }
