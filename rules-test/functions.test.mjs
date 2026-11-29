@@ -6,7 +6,7 @@ import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { initializeApp, deleteApp } from "firebase/app";
-import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
+import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword } from "firebase/auth";
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from "firebase/functions";
 import { getStorage, connectStorageEmulator, ref, uploadBytes } from "firebase/storage";
 import { doc, getDoc, setDoc, collection, getDocs } from "firebase/firestore";
@@ -651,4 +651,41 @@ test("takip kaydı: başka ofise ait belirtecin üzerine yazılmaz", async () =>
   const share = await adminGet("publicShares/tok1");
   assert.equal(share.officeId, "baska-ofis");
   assert.equal(share.projectName, "Başka");
+});
+
+// ---------------------------------------------------------------------------
+// prepareAppReviewDemo
+// ---------------------------------------------------------------------------
+
+test("App Review demo: yalnızca platform yöneticisi hazırlar; hesap ve ofis çalışır", async () => {
+  const caller = await staffCaller("platform@x.com", { member: false });
+  const app = apps[apps.length - 1];
+  const call = httpsCallable(getFunctions(app, "europe-west1"), "prepareAppReviewDemo");
+  await expectCode(call({}), "permission-denied");
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `platformAdmins/${caller.uid}`), { active: true });
+  });
+  const res = await call({});
+  assert.equal(res.data.email, "appreview@ruhsat360.com");
+  assert.match(res.data.password, /^R360-/);
+
+  const office = await adminGet("offices/office-appstore-demo");
+  assert.equal(office.plan, "PRO");
+  assert.equal((await listDocs("offices/office-appstore-demo/projects")).length, 3);
+  assert.equal((await listDocs("offices/office-appstore-demo/contacts")).length, 4);
+
+  const reviewer = initializeApp({ apiKey: "demo-key", projectId: PROJECT_ID, appId: "demo-app" }, `r-${apps.length}`);
+  apps.push(reviewer);
+  const auth = getAuth(reviewer);
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  const cred = await signInWithEmailAndPassword(auth, res.data.email, res.data.password);
+  const member = await adminGet(`offices/office-appstore-demo/members/${cred.user.uid}`);
+  assert.equal(member.role, "STAFF");
+  assert.equal((await adminGet(`userOfficeIndex/${cred.user.uid}`)).primaryOfficeId, "office-appstore-demo");
+
+  // İkinci çalıştırma şifreyi yeniler ve veriyi baştan kurar.
+  const again = await call({});
+  assert.notEqual(again.data.password, res.data.password);
+  assert.equal((await listDocs("offices/office-appstore-demo/projects")).length, 3);
 });
