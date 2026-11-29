@@ -8,7 +8,7 @@ import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from "firebase/auth";
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from "firebase/functions";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, collection, getDocs } from "firebase/firestore";
 
 const PROJECT_ID = "demo-ruhsat360";
 let env;
@@ -51,6 +51,18 @@ async function seed({ office = {}, extraMembers = 0, inviteRole = "STAFF" }) {
     });
     await setDoc(doc(db, "employeeInvites/yeni@x.com"), {
       email: "yeni@x.com", role: inviteRole, displayName: "Yeni Çalışan", officeId: "o1", status: "PENDING",
+    });
+    await setDoc(doc(db, "offices/o1/serviceTypes/t1"), {
+      name: "Yapı Ruhsatı",
+      stages: [{ id: "a1", name: "İmar durumu" }, { id: "a2", name: "Proje onayı" }],
+    });
+    await setDoc(doc(db, "offices/o1/projects/p1"), {
+      name: "Burgaz Konut", status: "DEVAM_EDIYOR", clientId: "c1",
+      district: "Milas", ada: "101", parsel: "5",
+      services: [{ id: "s1", serviceTypeId: "t1", status: "DEVAM_EDIYOR", completedStageIds: [] }],
+      documents: [], noteList: [], memberIds: ["owner"],
+      shareEnabled: true, shareToken: "tok1",
+      createdAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:00.000Z",
     });
   });
 }
@@ -173,4 +185,135 @@ test("istemci geçici şifreyi göremez (e-posta doğrulanmamış hesap)", async
   const unverified = env.authenticatedContext("sahte", { email: "yeni@x.com", email_verified: false }).firestore();
   await assert.rejects(getDoc(doc(unverified, "offices/o1/invites/yeni@x.com")));
   await assert.rejects(getDoc(doc(unverified, "employeeInvites/yeni@x.com")));
+});
+
+// ---------------------------------------------------------------------------
+// setProjectStage / addProjectNote
+// ---------------------------------------------------------------------------
+
+async function countDocs(path) {
+  let n = 0;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    n = (await getDocs(collection(ctx.firestore(), path))).size;
+  });
+  return n;
+}
+
+async function listDocs(path) {
+  let list = [];
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    list = (await getDocs(collection(ctx.firestore(), path))).docs.map((d) => d.data());
+  });
+  return list;
+}
+
+// Ofis üyesi bir çalışan hesabı açar ve fonksiyon çağırıcısını döndürür.
+async function staffCaller(email = "personel@x.com", { member = true } = {}) {
+  const app = initializeApp({ apiKey: "demo-key", projectId: PROJECT_ID, appId: "demo-app" }, `s-${apps.length}`);
+  apps.push(app);
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  const fns = getFunctions(app, "europe-west1");
+  connectFunctionsEmulator(fns, "127.0.0.1", 5001);
+  const cred = await createUserWithEmailAndPassword(auth, email, "Sifre123");
+  if (member) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `offices/o1/members/${cred.user.uid}`), {
+        uid: cred.user.uid, email, displayName: "Test Personel", role: "STAFF",
+      });
+    });
+  }
+  return {
+    uid: cred.user.uid,
+    stage: (data) => httpsCallable(fns, "setProjectStage")({ officeId: "o1", projectId: "p1", serviceId: "s1", ...data }),
+    note: (text) => httpsCallable(fns, "addProjectNote")({ officeId: "o1", projectId: "p1", text }),
+  };
+}
+
+test("aşama işaretlenir; hareket, bildirim ve takip kopyası web ile aynı yazılır", async () => {
+  const me = await staffCaller();
+  const res = await me.stage({ stageId: "a1", done: true });
+  assert.equal(res.data.changed, true);
+
+  const project = await adminGet("offices/o1/projects/p1");
+  assert.deepEqual(project.services[0].completedStageIds, ["a1"]);
+  assert.notEqual(project.updatedAt, "2026-11-01T10:00:00.000Z");
+
+  const acts = await listDocs("offices/o1/projects/p1/activities");
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].type, "ASAMA_TAMAMLANDI");
+  assert.equal(acts[0].text, 'Yapı Ruhsatı · "İmar durumu" tamamlandı');
+  assert.equal(acts[0].byName, "Test Personel");
+  assert.equal(acts[0].projectName, "Burgaz Konut");
+  assert.equal(await countDocs("offices/o1/activity"), 1);
+
+  const notes = await listDocs("offices/o1/notifications");
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].forUid, "owner");
+
+  const share = await adminGet("publicShares/tok1");
+  assert.equal(share.percent, 50);
+  assert.equal(share.officeName, "Test Ofis");
+  assert.deepEqual(share.services[0].stages, [
+    { name: "İmar durumu", done: true },
+    { name: "Proje onayı", done: false },
+  ]);
+});
+
+test("aynı aşamayı tekrar işaretlemek ikinci kayıt üretmez", async () => {
+  const me = await staffCaller();
+  await me.stage({ stageId: "a1", done: true });
+  const second = await me.stage({ stageId: "a1", done: true });
+  assert.equal(second.data.changed, false);
+  assert.equal(await countDocs("offices/o1/projects/p1/activities"), 1);
+});
+
+test("aşama geri alınır", async () => {
+  const me = await staffCaller();
+  await me.stage({ stageId: "a1", done: true });
+  await me.stage({ stageId: "a1", done: false });
+  const project = await adminGet("offices/o1/projects/p1");
+  assert.deepEqual(project.services[0].completedStageIds, []);
+  const types = (await listDocs("offices/o1/projects/p1/activities")).map((a) => a.type).sort();
+  assert.deepEqual(types, ["ASAMA_GERI_ALINDI", "ASAMA_TAMAMLANDI"]);
+});
+
+test("var olmayan aşama reddedilir", async () => {
+  const me = await staffCaller();
+  await expectCode(me.stage({ stageId: "yok", done: true }), "not-found");
+});
+
+test("ofis üyesi olmayan kullanıcı aşama işaretleyemez", async () => {
+  const outsider = await staffCaller("disari@x.com", { member: false });
+  await expectCode(outsider.stage({ stageId: "a1", done: true }), "permission-denied");
+  assert.deepEqual((await adminGet("offices/o1/projects/p1")).services[0].completedStageIds, []);
+});
+
+test("erişimi aktif olmayan ofiste aşama işaretlenemez", async () => {
+  await seed({ office: { accessStatus: "EXPIRED", subscriptionStatus: "EXPIRED" } });
+  const me = await staffCaller();
+  await expectCode(me.stage({ stageId: "a1", done: true }), "failed-precondition");
+});
+
+test("not eklenir; hareket ve bildirim yazılır", async () => {
+  const me = await staffCaller();
+  const res = await me.note("  Belediyeye evrak teslim edildi.  ");
+  assert.ok(res.data.noteId);
+
+  const project = await adminGet("offices/o1/projects/p1");
+  assert.equal(project.noteList.length, 1);
+  assert.equal(project.noteList[0].text, "Belediyeye evrak teslim edildi.");
+  assert.equal(project.noteList[0].authorName, "Test Personel");
+  assert.equal(project.noteList[0].authorUid, me.uid);
+
+  const acts = await listDocs("offices/o1/projects/p1/activities");
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].type, "NOT_EKLENDI");
+  assert.equal(acts[0].text, "Projeye not eklendi");
+  assert.equal((await listDocs("offices/o1/notifications"))[0].forUid, "owner");
+});
+
+test("boş not reddedilir", async () => {
+  const me = await staffCaller();
+  await expectCode(me.note("   "), "invalid-argument");
 });

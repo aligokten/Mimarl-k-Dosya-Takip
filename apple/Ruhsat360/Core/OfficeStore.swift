@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import FirebaseFirestore
+import FirebaseFunctions
 
 /// Ofisin projelerini, hizmet türlerini ve kişilerini Firestore'dan anlık
 /// dinler. Web panelinde yapılan değişiklikler burada hemen görünür.
@@ -84,6 +85,57 @@ final class OfficeStore {
 
     func percent(of project: Project) -> Int {
         project.percent(serviceTypes: serviceTypes)
+    }
+
+    // MARK: - Yazma (Cloud Functions)
+
+    // Yazma işlemleri sunucuda yapılır; hareket kaydı, bildirim ve müşteri
+    // takip kopyası web paneliyle aynı şekilde orada üretilir. Sonuç,
+    // anlık dinleyiciler üzerinden ekrana yansır.
+
+    private var functions: Functions { Functions.functions(region: "europe-west1") }
+
+    func setStage(projectId: String, serviceId: String, stageId: String, done: Bool) async throws {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            _ = try await functions.httpsCallable("setProjectStage").call([
+                "officeId": officeId,
+                "projectId": projectId,
+                "serviceId": serviceId,
+                "stageId": stageId,
+                "done": done,
+            ])
+        } catch {
+            throw Self.readable(error, fallback: "Aşama güncellenemedi.")
+        }
+    }
+
+    func addNote(projectId: String, text: String) async throws {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            _ = try await functions.httpsCallable("addProjectNote").call([
+                "officeId": officeId,
+                "projectId": projectId,
+                "text": text,
+            ])
+        } catch {
+            throw Self.readable(error, fallback: "Not eklenemedi.")
+        }
+    }
+
+    /// Sunucunun Türkçe hata mesajını kullanıcıya iletir.
+    private static func readable(_ error: Error, fallback: String) -> SignInError {
+        let nsError = error as NSError
+        if nsError.domain == FunctionsErrorDomain,
+           let code = FunctionsErrorCode(rawValue: nsError.code),
+           [.invalidArgument, .notFound, .permissionDenied, .failedPrecondition].contains(code) {
+            return SignInError(nsError.localizedDescription)
+        }
+        if nsError.domain == FunctionsErrorDomain,
+           FunctionsErrorCode(rawValue: nsError.code) == .unavailable {
+            return SignInError("\(fallback) İnternet bağlantınızı kontrol edin.")
+        }
+        return SignInError(fallback)
     }
 }
 
