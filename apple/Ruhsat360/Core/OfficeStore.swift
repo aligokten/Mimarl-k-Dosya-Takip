@@ -87,6 +87,55 @@ final class OfficeStore {
         project.percent(serviceTypes: serviceTypes)
     }
 
+    /// Kişiler, Türkçe alfabetik sırada.
+    var sortedContacts: [Contact] {
+        let locale = Locale(identifier: "tr_TR")
+        return contacts.values.sorted {
+            $0.name.compare($1.name, options: [.caseInsensitive], range: nil, locale: locale) == .orderedAscending
+        }
+    }
+
+    /// Kişinin müşteri, arsa sahibi veya müteahhit olarak geçtiği projeler.
+    func projects(for contactId: String) -> [Project] {
+        projects.filter {
+            $0.clientId == contactId || $0.landOwnerId == contactId || $0.contractorId == contactId
+        }
+    }
+
+    // MARK: - Kişi yazma (doğrudan Firestore)
+
+    // Web panelinde de kişi kaydının yan etkisi yoktur (hareket/bildirim
+    // üretmez); bu yüzden kurallar dahilinde doğrudan yazılır.
+
+    /// Yeni kişi ekler ya da mevcut kişiyi günceller; kişinin kimliğini döner.
+    @discardableResult
+    func saveContact(_ contact: Contact) async throws -> String {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        let fields = contact.editableFields
+        guard fields["name"] as? String != nil else {
+            throw SignInError("Ad Soyad / Unvan gerekli.")
+        }
+        let collection = Firestore.firestore()
+            .collection("offices").document(officeId)
+            .collection("contacts")
+        do {
+            if contact.id.isEmpty {
+                var data: [String: Any] = fields.compactMapValues { $0 }
+                data["createdAt"] = ISO8601DateFormatter.webStyle.string(from: Date())
+                let ref = collection.document(UUID().uuidString.lowercased())
+                try await ref.setData(data)
+                return ref.documentID
+            } else {
+                // Boşaltılan alanlar Firestore'dan silinir.
+                let data: [String: Any] = fields.mapValues { $0 ?? FieldValue.delete() }
+                try await collection.document(contact.id).updateData(data)
+                return contact.id
+            }
+        } catch {
+            throw SignInError("Kişi kaydedilemedi: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Yazma (Cloud Functions)
 
     // Yazma işlemleri sunucuda yapılır; hareket kaydı, bildirim ve müşteri
@@ -173,5 +222,14 @@ final class ActivityFeed {
         listener = nil
         key = nil
         items = []
+    }
+}
+
+extension ISO8601DateFormatter {
+    /// Web panelindeki new Date().toISOString() ile aynı biçim.
+    static var webStyle: ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
     }
 }
