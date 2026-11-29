@@ -1,16 +1,21 @@
 import SwiftUI
 
-/// Ana ekran: projeler. Ofis ve hesap bilgileri ayrı bir sayfada.
+/// Ana ekran: Projeler ve Kişiler sekmeleri. Ofis ve hesap bilgileri ayrı bir sayfada.
 struct HomeView: View {
     @Environment(SessionStore.self) private var session
     @State private var showAccount = false
 
     var body: some View {
-        ProjectsView(onShowAccount: { showAccount = true })
-            .environment(session.officeData)
-            .sheet(isPresented: $showAccount) {
-                AccountView()
-            }
+        TabView {
+            ProjectsView(onShowAccount: { showAccount = true })
+                .tabItem { Label("Projeler", systemImage: "folder") }
+            ContactsView(onShowAccount: { showAccount = true })
+                .tabItem { Label("Kişiler", systemImage: "person.2") }
+        }
+        .environment(session.officeData)
+        .sheet(isPresented: $showAccount) {
+            AccountView()
+        }
     }
 }
 

@@ -79,18 +79,79 @@ struct ServiceType: Identifiable {
     }
 }
 
-/// offices/{id}/contacts/{id}
+enum ContactRole: String, CaseIterable, Identifiable {
+    case client = "MUSTERI"
+    case landOwner = "ARSA_SAHIBI"
+    case contractor = "MUTEAHHIT"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .client: return "Müşteri / İş Sahibi"
+        case .landOwner: return "Arsa Sahibi"
+        case .contractor: return "Müteahhit"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .client: return "Müşteri"
+        case .landOwner: return "Arsa Sahibi"
+        case .contractor: return "Müteahhit"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .client: return .blue
+        case .landOwner: return .orange
+        case .contractor: return .purple
+        }
+    }
+}
+
+/// offices/{id}/contacts/{id} — web panelindeki Contact ile aynı alanlar.
 struct Contact: Identifiable {
     let id: String
-    let name: String
-    let phone: String?
-    let email: String?
+    var name: String
+    var roles: [ContactRole]
+    var phone: String?
+    var email: String?
+    var address: String?
+    var tcNo: String?
+    var taxNo: String?
+    var poaNo: String?
+    var poaDate: String?
+    var poaExpiryDate: String?
+    var notaryName: String?
+    var poaUrl: String?
+    var notes: String?
+    var createdAt: String?
 
     init(id: String, data: [String: Any]) {
         self.id = id
         name = field(data, "name") ?? "İsimsiz"
+        roles = (data["roles"] as? [String] ?? []).compactMap(ContactRole.init(rawValue:))
         phone = field(data, "phone")
         email = field(data, "email")
+        address = field(data, "address")
+        tcNo = field(data, "tcNo")
+        taxNo = field(data, "taxNo")
+        poaNo = field(data, "poaNo")
+        poaDate = field(data, "poaDate")
+        poaExpiryDate = field(data, "poaExpiryDate")
+        notaryName = field(data, "notaryName")
+        poaUrl = field(data, "poaUrl")
+        notes = field(data, "notes")
+        createdAt = field(data, "createdAt")
+    }
+
+    /// Boş yeni kişi (form için).
+    init() {
+        id = ""
+        name = ""
+        roles = []
     }
 
     /// tel: bağlantısı için yalnızca rakamlar ve +.
@@ -98,6 +159,47 @@ struct Contact: Identifiable {
         guard let phone else { return nil }
         let digits = phone.filter { $0.isNumber || $0 == "+" }
         return digits.isEmpty ? nil : URL(string: "tel:\(digits)")
+    }
+
+    var emailURL: URL? {
+        guard let email, email.contains("@") else { return nil }
+        return URL(string: "mailto:\(email)")
+    }
+
+    var mapsURL: URL? {
+        guard let address,
+              let query = address.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        else { return nil }
+        return URL(string: "https://maps.apple.com/?q=\(query)")
+    }
+
+    /// Vekaletnamenin bitmesine kalan gün (geçmişse negatif).
+    var poaDaysLeft: Int? {
+        guard let expiry = DateText.parse(poaExpiryDate) else { return nil }
+        let start = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.dateComponents([.day], from: start, to: expiry).day
+    }
+
+    /// Firestore'a yazılacak alanlar. Boş metin alanları `nil` döner.
+    var editableFields: [String: Any?] {
+        func clean(_ value: String?) -> String? {
+            let trimmed = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return [
+            "name": clean(name),
+            "roles": roles.map(\.rawValue),
+            "phone": clean(phone),
+            "email": clean(email)?.lowercased(),
+            "address": clean(address),
+            "tcNo": clean(tcNo),
+            "taxNo": clean(taxNo),
+            "poaNo": clean(poaNo),
+            "poaDate": clean(poaDate),
+            "poaExpiryDate": clean(poaExpiryDate),
+            "notaryName": clean(notaryName),
+            "notes": clean(notes),
+        ]
     }
 }
 
