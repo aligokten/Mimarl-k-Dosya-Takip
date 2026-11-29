@@ -4,6 +4,7 @@ import SwiftUI
 struct ContactsView: View {
     @Environment(OfficeStore.self) private var store
     var onShowAccount: () -> Void
+    var onShowNotifications: () -> Void
 
     @State private var search = ""
     @State private var roleFilter: ContactRole?
@@ -60,6 +61,8 @@ struct ContactsView: View {
                     Button("Yeni Kişi", systemImage: "plus") {
                         editing = Contact()
                     }
+
+                    NotificationsButton(action: onShowNotifications)
 
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }

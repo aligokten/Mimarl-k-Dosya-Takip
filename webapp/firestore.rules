@@ -253,6 +253,17 @@ service cloud.firestore {
         isOfficeAdmin(resource.data.officeId);
     }
 
+    // Push bildirim cihaz kayıtları (FCM token). Kullanıcı yalnızca kendi
+    // cihazlarını görür/yazar; gönderimi pushOnNotification fonksiyonu yapar.
+    match /userDevices/{uid}/tokens/{tokenId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+        request.resource.data.token is string &&
+        request.resource.data.token.size() < 4096;
+    }
+
     match /platformAdmins/{uid} {
       allow read: if signedIn() &&
         (request.auth.uid == uid || isPlatformAdmin());

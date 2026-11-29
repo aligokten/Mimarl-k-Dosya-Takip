@@ -29,9 +29,20 @@ xcodebuild -project Ruhsat360.xcodeproj -scheme Ruhsat360 \
   -destination 'generic/platform=iOS Simulator' build
 ```
 
-Mac sürümü, Apple Developer Program Team ID'si `project.yml` içindeki
-`DEVELOPMENT_TEAM` alanına yazıldıktan sonra çalıştırılır (Firebase Auth,
-macOS'ta Keychain paylaşımı için imzalı derleme ister).
+İmzalama: Team ID `project.yml` içinde (`DEVELOPMENT_TEAM`), imzalama
+otomatik. Mac'te çalıştırma ve gerçek cihaza yükleme için Xcode'da Apple
+Hesabı ekli olmalı (Settings → Accounts).
+
+Komut satırından Mac derlemesi:
+
+```bash
+xcodebuild -project Ruhsat360.xcodeproj -scheme Ruhsat360 \
+  -destination 'platform=macOS' -allowProvisioningUpdates build
+```
+
+Push bildirimleri: Ruhsat360-iOS/macOS.entitlements içinde
+`aps-environment`; APNs Auth Key Firebase konsoluna (Cloud Messaging →
+Apple uygulaması) yüklenmiş olmalı.
 
 ## Yapı
 

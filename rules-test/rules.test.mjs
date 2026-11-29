@@ -205,6 +205,29 @@ test("AÇIK: yönetici olmayan çalışan davet oluşturamaz", async () => {
   await assertFails(setDoc(doc(db, "employeeInvites/kim@x.com"), { email: "kim@x.com", role: "ADMIN", officeId: "o1" }));
 });
 
+test("kullanıcı kendi push cihaz kaydını yazar, okur ve siler", async () => {
+  const db = as("emp", "emp@x.com");
+  const ref = doc(db, "userDevices/emp/tokens/t1");
+  await assertSucceeds(setDoc(ref, { token: "fcm-token-1", platform: "ios", updatedAt: "2026-11-29T10:00:00.000Z" }));
+  await assertSucceeds(getDoc(ref));
+  await assertSucceeds(deleteDoc(ref));
+});
+
+test("AÇIK: başkasının push cihaz kaydına erişilemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "userDevices/emp2/tokens/t1"), { token: "x", platform: "ios", updatedAt: "" });
+  });
+  const db = as("emp", "emp@x.com");
+  await assertFails(getDoc(doc(db, "userDevices/emp2/tokens/t1")));
+  await assertFails(setDoc(doc(db, "userDevices/emp2/tokens/t2"), { token: "y", platform: "ios", updatedAt: "" }));
+  await assertFails(deleteDoc(doc(db, "userDevices/emp2/tokens/t1")));
+});
+
+test("AÇIK: push cihaz kaydına fazladan alan yazılamaz", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertFails(setDoc(doc(db, "userDevices/emp/tokens/t1"), { token: "x", platform: "ios", updatedAt: "", role: "ADMIN" }));
+});
+
 test("AÇIK: çalışan başka bir üyeyi ofisten çıkaramaz", async () => {
   await assertFails(deleteDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp2")));
 });

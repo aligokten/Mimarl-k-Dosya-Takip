@@ -4,6 +4,7 @@ import SwiftUI
 struct ProjectsView: View {
     @Environment(OfficeStore.self) private var store
     var onShowAccount: () -> Void
+    var onShowNotifications: () -> Void
 
     @State private var search = ""
     @State private var filter: StatusFilter = .ongoing
@@ -91,6 +92,8 @@ struct ProjectsView: View {
                         }
                     }
                     .pickerStyle(.menu)
+
+                    NotificationsButton(action: onShowNotifications)
 
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }

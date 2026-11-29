@@ -1,6 +1,8 @@
 const { onRequest, onCall, HttpsError } = require("firebase-functions/v2/https");
 const crypto = require("crypto");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const { FieldValue } = require("firebase-admin/firestore");
@@ -1148,3 +1150,73 @@ exports.addProjectDocument = onCall(PROJECT_REGION, async (request) => {
   });
   return { documentId: document.id, duplicate: false };
 });
+
+// ---------------------------------------------------------------------------
+// Push bildirim
+// ---------------------------------------------------------------------------
+// Ofiste bir bildirim oluştuğunda (web, uygulama ya da hatırlatma fonksiyonu
+// fark etmeksizin) alıcının kayıtlı cihazlarına FCM üzerinden gönderir.
+// Cihaz kayıtları: userDevices/{uid}/tokens/{tokenId}. Geçersiz kayıtlar silinir.
+
+const STALE_TOKEN_ERRORS = new Set([
+  "messaging/registration-token-not-registered",
+  "messaging/invalid-registration-token",
+  "messaging/invalid-argument",
+]);
+
+function pushTitle(notification) {
+  if (notification.kind === "IZIN") return "İzin";
+  if (notification.kind === "HATIRLATMA") return "Hatırlatma";
+  return cleanText(notification.projectName, 120) || "Ruhsat360";
+}
+
+exports.pushOnNotification = onDocumentCreated(
+  { document: "offices/{officeId}/notifications/{notificationId}", region: "europe-west1" },
+  async (event) => {
+    const notification = (event.data && event.data.data()) || {};
+    const { officeId, notificationId } = event.params;
+    const forUid = cleanText(notification.forUid, 200);
+    if (!forUid) return;
+
+    // Alıcı hâlâ bu ofisin üyesi mi?
+    const memberSnap = await db.doc(`offices/${officeId}/members/${forUid}`).get();
+    if (!memberSnap.exists) return;
+
+    const tokensSnap = await db.collection("userDevices").doc(forUid).collection("tokens").get();
+    const entries = tokensSnap.docs
+      .map((d) => ({ ref: d.ref, token: (d.data() || {}).token }))
+      .filter((e) => typeof e.token === "string" && e.token.length > 0);
+    if (entries.length === 0) return;
+
+    const unreadSnap = await db
+      .collection("offices").doc(officeId).collection("notifications")
+      .where("forUid", "==", forUid)
+      .where("read", "==", false)
+      .count()
+      .get();
+    const badge = unreadSnap.data().count;
+
+    const body = cleanText(notification.text, 500);
+    const byName = cleanText(notification.byName, 120);
+    const data = { officeId, notificationId };
+    if (notification.projectId) data.projectId = String(notification.projectId);
+
+    const response = await getMessaging().sendEachForMulticast({
+      tokens: entries.map((e) => e.token),
+      notification: {
+        title: pushTitle(notification),
+        body: byName ? `${body} — ${byName}` : body,
+      },
+      data,
+      apns: { payload: { aps: { sound: "default", badge } } },
+    });
+
+    const stale = [];
+    response.responses.forEach((r, i) => {
+      if (!r.success && r.error && STALE_TOKEN_ERRORS.has(r.error.code)) {
+        stale.push(entries[i].ref);
+      }
+    });
+    await Promise.all(stale.map((ref) => ref.delete().catch(() => {})));
+  }
+);

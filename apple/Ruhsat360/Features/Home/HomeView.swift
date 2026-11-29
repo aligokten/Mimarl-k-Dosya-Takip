@@ -4,17 +4,22 @@ import SwiftUI
 struct HomeView: View {
     @Environment(SessionStore.self) private var session
     @State private var showAccount = false
+    @State private var showNotifications = false
 
     var body: some View {
         TabView {
-            ProjectsView(onShowAccount: { showAccount = true })
+            ProjectsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
                 .tabItem { Label("Projeler", systemImage: "folder") }
-            ContactsView(onShowAccount: { showAccount = true })
+            ContactsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
                 .tabItem { Label("Kişiler", systemImage: "person.2") }
         }
         .environment(session.officeData)
         .sheet(isPresented: $showAccount) {
             AccountView()
+        }
+        .sheet(isPresented: $showNotifications) {
+            NotificationsView()
+                .environment(session.officeData)
         }
     }
 }
