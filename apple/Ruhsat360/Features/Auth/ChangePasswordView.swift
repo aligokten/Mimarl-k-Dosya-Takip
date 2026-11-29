@@ -9,38 +9,44 @@ struct ChangePasswordView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            BrandHeader().frame(maxWidth: .infinity)
-            Text("Yeni şifrenizi belirleyin")
-                .font(.title2.bold())
-            Text("Yöneticinizin verdiği geçici şifre yerine kendi şifrenizi belirleyin.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                BrandHeader()
+                    .padding(.bottom, 4)
+                Text("Yeni şifrenizi belirleyin")
+                    .font(.brand(.title2, weight: .bold))
+                    .foregroundStyle(Brand.ink)
+                Text("Yöneticinizin verdiği geçici şifre yerine kendi şifrenizi belirleyin.")
+                    .font(.brand(.callout))
+                    .foregroundStyle(Brand.muted)
 
-            SecureField("Yeni şifre (en az 6 karakter)", text: $password)
-                .textContentType(.newPassword)
-            SecureField("Yeni şifre (tekrar)", text: $confirm)
-                .textContentType(.newPassword)
-                .onSubmit(save)
+                SecureField("Yeni şifre (en az 6 karakter)", text: $password)
+                    .textContentType(.newPassword)
+                SecureField("Yeni şifre (tekrar)", text: $confirm)
+                    .textContentType(.newPassword)
+                    .onSubmit(save)
 
-            if let errorMessage {
-                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                if let errorMessage {
+                    Text(errorMessage).font(.brand(.callout)).foregroundStyle(Brand.red)
+                }
+
+                Button(action: save) {
+                    if busy { ProgressView().tint(.white) } else { Text("Şifreyi Kaydet") }
+                }
+                .buttonStyle(.brandPrimary)
+                .disabled(busy)
+
+                Button("Çıkış Yap") { session.signOut() }
+                    .buttonStyle(.brandSecondary)
             }
-
-            Button(action: save) {
-                Text("Şifreyi Kaydet").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(busy)
-
-            Button("Çıkış Yap") { session.signOut() }
-                .frame(maxWidth: .infinity)
+            .textFieldStyle(.brand)
+            .glassCard(cornerRadius: 28, padding: 28)
+            .frame(maxWidth: 460)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 40)
+            .frame(maxWidth: .infinity)
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(32)
-        .frame(maxWidth: 460)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppBackground())
     }
 
     private func save() {

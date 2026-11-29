@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 /// Ana ekran: Projeler ve Kişiler sekmeleri. Ofis ve hesap bilgileri ayrı bir sayfada.
 struct HomeView: View {
@@ -27,10 +28,16 @@ struct HomeView: View {
 struct AccountView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark.rawValue
+    @State private var showDelete = false
+    @State private var linking = false
+    @State private var linkMessage: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 if let office = session.office {
                     Section("Ofis") {
                         LabeledContent("Ad", value: office.name)
@@ -47,13 +54,58 @@ struct AccountView: View {
                     }
                 }
                 Section {
+                    ProviderRow(title: "E-posta ve şifre", systemImage: "envelope", linked: session.linkedProviders.contains("password"))
+                    ProviderRow(title: "Google", systemImage: "g.circle", linked: session.linkedProviders.contains("google.com"))
+                    if session.isAppleLinked {
+                        ProviderRow(title: "Apple", systemImage: "apple.logo", linked: true)
+                    } else {
+                        SignInWithAppleButton(.continue) { request in
+                            session.prepareAppleRequest(request)
+                        } onCompletion: { result in
+                            linkApple(result)
+                        }
+                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                        .frame(height: 40)
+                        .disabled(linking)
+                    }
+                    if let linkMessage {
+                        Text(linkMessage)
+                            .font(.brand(.footnote))
+                            .foregroundStyle(Brand.red)
+                    }
+                } header: {
+                    Text("Giriş yöntemleri")
+                } footer: {
+                    if !session.isAppleLinked {
+                        Text("Apple hesabınızı bağlarsanız uygulamaya Apple ile de giriş yapabilirsiniz.")
+                    }
+                }
+                Section("Görünüm") {
+                    Picker("Tema", selection: $appearance) {
+                        ForEach(AppearancePreference.allCases) { item in
+                            Text(item.label).tag(item.rawValue)
+                        }
+                    }
+                }
+                Section {
                     Button("Çıkış Yap", role: .destructive) {
                         dismiss()
                         session.signOut()
                     }
                 }
+                Section {
+                    Button("Hesabı Sil", role: .destructive) { showDelete = true }
+                } footer: {
+                    Text("Hesabınızı ve kişisel verilerinizi kalıcı olarak siler.")
+                }
+                }
+                .glassRow()
             }
             .formStyle(.grouped)
+            .brandBackground()
+            .sheet(isPresented: $showDelete) {
+                DeleteAccountView()
+            }
             .navigationTitle("Hesap")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -62,7 +114,37 @@ struct AccountView: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 360)
+        .frame(minWidth: 420, minHeight: 520)
         #endif
+    }
+
+    private func linkApple(_ result: Result<ASAuthorization, Error>) {
+        linking = true
+        linkMessage = nil
+        Task {
+            do {
+                _ = try await session.completeApple(result, mode: .link)
+            } catch is SessionStore.AppleCancelled {
+            } catch {
+                linkMessage = error.localizedDescription
+            }
+            linking = false
+        }
+    }
+}
+
+private struct ProviderRow: View {
+    let title: String
+    let systemImage: String
+    let linked: Bool
+
+    var body: some View {
+        HStack {
+            Label(title, systemImage: systemImage)
+            Spacer()
+            Text(linked ? "Bağlı" : "Bağlı değil")
+                .font(.brand(.caption, weight: .semibold))
+                .foregroundStyle(linked ? Brand.emerald : Brand.muted)
+        }
     }
 }

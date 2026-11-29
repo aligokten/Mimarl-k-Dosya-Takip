@@ -37,6 +37,7 @@ struct ProjectDetailView: View {
             notesSection
             activitySection
         }
+        .brandBackground()
         .navigationTitle(project.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -195,29 +196,45 @@ struct ProjectDetailView: View {
 
     private var summarySection: some View {
         Section {
-            HStack {
-                StatusBadge(status: project.status)
-                if let priority = project.priority {
-                    Label("\(priority.label) öncelik", systemImage: "flag.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(priority.color)
-                }
-                Spacer()
-            }
-            let percent = store.percent(of: project)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("İlerleme")
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    StatusBadge(status: project.status)
+                    if let priority = project.priority {
+                        Pill(text: "\(priority.label) öncelik", color: priority.color, systemImage: "flag.fill")
+                    }
                     Spacer()
-                    Text("%\(percent)").monospacedDigit().foregroundStyle(.secondary)
                 }
-                ProgressView(value: Double(percent), total: 100)
-                    .tint(project.status.color)
+                Text(project.name)
+                    .font(.brand(.title3, weight: .bold))
+                    .foregroundStyle(Brand.ink)
+                if let client = store.contact(id: project.clientId) {
+                    Text(client.name)
+                        .font(.brand(.subheadline))
+                        .foregroundStyle(Brand.muted)
+                }
+                let progress = store.progress(of: project)
+                let percent = store.percent(of: project)
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("İlerleme")
+                            .font(.brand(.caption, weight: .medium))
+                            .foregroundStyle(Brand.muted)
+                        Spacer()
+                        Text(progress.total > 0 ? "\(progress.done)/\(progress.total) · %\(percent)" : "%\(percent)")
+                            .font(.brand(.caption, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Brand.ink)
+                    }
+                    BrandProgressBar(percent: percent, color: percent == 100 ? Brand.blue : Brand.orange)
+                }
+                if let updated = DateText.dayTime(project.updatedAt) {
+                    Text("Son güncelleme: \(updated)")
+                        .font(.brand(.caption))
+                        .foregroundStyle(Brand.muted)
+                }
             }
-            if let updated = DateText.dayTime(project.updatedAt) {
-                LabeledContent("Son güncelleme", value: updated)
-            }
+            .padding(.vertical, 6)
         }
+        .glassRow()
     }
 
     @ViewBuilder
@@ -237,6 +254,7 @@ struct ProjectDetailView: View {
                     LabeledContent(row.label, value: row.value)
                 }
             }
+            .glassRow()
         }
     }
 
@@ -256,7 +274,7 @@ struct ProjectDetailView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(contact.name)
-                            Text(role).font(.caption).foregroundStyle(.secondary)
+                            Text(role).font(.caption).foregroundStyle(Brand.muted)
                         }
                         Spacer()
                         if let url = contact.phoneURL {
@@ -268,6 +286,7 @@ struct ProjectDetailView: View {
                     }
                 }
             }
+            .glassRow()
         }
     }
 
@@ -283,7 +302,7 @@ struct ProjectDetailView: View {
                         if let target = DateText.day(service.targetDate) {
                             Label(target, systemImage: "calendar")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Brand.muted)
                         }
                     }
                     ForEach(type?.stages ?? []) { stage in
@@ -301,7 +320,7 @@ struct ProjectDetailView: View {
                                     ProgressView().controlSize(.small)
                                 } else {
                                     Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(done ? Color.green : Color.secondary)
+                                        .foregroundStyle(done ? Brand.emerald : Brand.muted)
                                 }
                             }
                         }
@@ -312,6 +331,7 @@ struct ProjectDetailView: View {
                 } header: {
                     Text(type?.name ?? "Hizmet")
                 }
+                .glassRow()
             }
         }
     }
@@ -321,7 +341,7 @@ struct ProjectDetailView: View {
             ForEach(project.documents) { document in
                 HStack {
                     Image(systemName: document.isPDF ? "doc.richtext" : document.isImage ? "photo" : "doc")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.muted)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(document.name)
                         HStack(spacing: 6) {
@@ -334,7 +354,7 @@ struct ProjectDetailView: View {
                             }
                         }
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.muted)
                     }
                     Spacer()
                     if let url = document.url {
@@ -356,7 +376,7 @@ struct ProjectDetailView: View {
             if uploading {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("Yükleniyor…").foregroundStyle(.secondary)
+                    Text("Yükleniyor…").foregroundStyle(Brand.muted)
                 }
             }
         } header: {
@@ -379,6 +399,7 @@ struct ProjectDetailView: View {
                 .accessibilityLabel("Evrak ekle")
             }
         }
+        .glassRow()
     }
 
     private var notesSection: some View {
@@ -410,10 +431,11 @@ struct ProjectDetailView: View {
                         .filter { !$0.isEmpty }
                         .joined(separator: " · "))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.muted)
                 }
             }
         }
+        .glassRow()
     }
 
     @ViewBuilder
@@ -427,10 +449,11 @@ struct ProjectDetailView: View {
                             .filter { !$0.isEmpty }
                             .joined(separator: " · "))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Brand.muted)
                     }
                 }
             }
+            .glassRow()
         }
     }
 }

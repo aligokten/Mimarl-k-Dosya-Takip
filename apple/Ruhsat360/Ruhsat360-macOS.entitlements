@@ -14,5 +14,10 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.ruhsat360.app</string>
 	</array>
+	<!-- Apple ile Giriş (App Store 4.8) -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
 </dict>
 </plist>

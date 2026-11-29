@@ -6,6 +6,7 @@ import {
   type PlatformOfficeInvite,
   signInWithEmail,
   signInWithGoogle,
+  signInWithApple,
   signOutUser,
   useApp,
 } from "../data";
@@ -63,6 +64,44 @@ function GoogleButton({ label }: { label: string }) {
           <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.56-2.76c-.98.66-2.23 1.06-3.72 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z" />
           <path fill="#FBBC05" d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88l3.66-2.84z" />
           <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84C6.71 7.3 9.14 5.38 12 5.38z" />
+        </svg>
+        {busy ? "Bağlanıyor..." : label}
+      </button>
+      {error && (
+        <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>
+      )}
+    </>
+  );
+}
+
+export function AppleButton({
+  label,
+  action,
+  onDone,
+}: {
+  label: string;
+  action: () => Promise<void>;
+  onDone?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          action()
+            .then(() => onDone?.())
+            .catch((e) => setError(e?.message ?? "Apple ile işlem tamamlanamadı."))
+            .finally(() => setBusy(false));
+        }}
+        disabled={busy}
+        className="flex w-full items-center justify-center gap-2 rounded-full bg-black px-4 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-100"
+      >
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden>
+          <path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.46-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.82-.81-3-.79-1.54.02-2.96.9-3.76 2.28-1.6 2.78-.41 6.9 1.15 9.16.76 1.1 1.67 2.34 2.86 2.3 1.15-.05 1.58-.74 2.97-.74 1.38 0 1.77.74 2.98.72 1.23-.02 2.01-1.12 2.76-2.23.87-1.28 1.23-2.52 1.25-2.58-.03-.01-2.4-.92-2.42-3.66zM14.1 5.86c.63-.77 1.06-1.83.94-2.89-.91.04-2.01.61-2.66 1.37-.58.67-1.09 1.75-.96 2.78 1.02.08 2.05-.52 2.68-1.26z" />
         </svg>
         {busy ? "Bağlanıyor..." : label}
       </button>
@@ -153,9 +192,12 @@ export function Login() {
       </div>
 
       <p className="mb-3 text-center text-xs text-slate-400 dark:text-slate-500">
-        Ofis yöneticisiyseniz Google ile girin
+        Ofis yöneticisiyseniz Apple veya Google ile girin
       </p>
-      <GoogleButton label="Google ile Giriş Yap (Yönetici)" />
+      <div className="space-y-3">
+        <AppleButton label="Apple ile Giriş Yap" action={signInWithApple} />
+        <GoogleButton label="Google ile Giriş Yap (Yönetici)" />
+      </div>
     </AuthShell>
   );
 }

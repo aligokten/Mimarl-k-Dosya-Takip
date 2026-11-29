@@ -25,6 +25,7 @@ struct ContactFormView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     TextField("Ad Soyad / Unvan", text: $draft.name)
                         #if os(iOS)
@@ -77,11 +78,14 @@ struct ContactFormView: View {
                 }
                 if let errorMessage {
                     Section {
-                        Text(errorMessage).foregroundStyle(.red)
+                        Text(errorMessage).foregroundStyle(Brand.red)
                     }
                 }
+                }
+                .glassRow()
             }
             .formStyle(.grouped)
+            .brandBackground()
             .navigationTitle(isNew ? "Yeni Kişi" : "Kişiyi Düzenle")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

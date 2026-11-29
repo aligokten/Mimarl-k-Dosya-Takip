@@ -8,8 +8,12 @@ struct RootView: View {
         Group {
             switch session.phase {
             case .loading:
-                ProgressView("Yükleniyor…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 18) {
+                    BrandHeader()
+                    ProgressView()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppBackground())
             case .signedOut:
                 SignInView()
             case .noOffice(let email):
@@ -17,7 +21,8 @@ struct RootView: View {
                     title: "Ofis kaydı bulunamadı",
                     message: "\(email) hesabı henüz bir Ruhsat360 ofisine bağlı değil. "
                         + "Ofisinize davet edildiyseniz ilk girişinizi panel.ruhsat360.com üzerinden yapın; "
-                        + "ardından uygulamayı kullanabilirsiniz."
+                        + "ardından uygulamayı kullanabilirsiniz.",
+                    showsDelete: true
                 )
             case .inactive(let officeName):
                 // App Store kuralları gereği burada satın almaya yönlendiren
@@ -47,24 +52,41 @@ struct StatusView: View {
     let title: String
     let message: String
     var showsRetry = false
+    /// Ofise bağlı olmayan hesap da uygulamadan silinebilmeli (App Store 5.1.1(v)).
+    var showsDelete = false
+    @State private var showDelete = false
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             BrandHeader()
+                .padding(.bottom, 6)
             Text(title)
-                .font(.title2.bold())
+                .font(.brand(.title2, weight: .bold))
+                .foregroundStyle(Brand.ink)
             Text(message)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .font(.brand(.callout))
+                .foregroundStyle(Brand.muted)
+                .fixedSize(horizontal: false, vertical: true)
             if showsRetry {
                 Button("Tekrar Dene") { Task { await session.reload() } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.brandPrimary)
             }
             Button("Çıkış Yap") { session.signOut() }
-                .buttonStyle(.bordered)
+                .buttonStyle(.brandSecondary)
+            if showsDelete {
+                Button("Bu hesabı sil", role: .destructive) { showDelete = true }
+                    .font(.brand(.footnote, weight: .medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+            }
         }
-        .padding(32)
+        .sheet(isPresented: $showDelete) {
+            DeleteAccountView()
+        }
+        .glassCard(cornerRadius: 28, padding: 28)
         .frame(maxWidth: 460)
+        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppBackground())
     }
 }

@@ -4,6 +4,8 @@ import FirebaseAuth
 import FirebaseFirestore
 import FirebaseFunctions
 import GoogleSignIn
+import AuthenticationServices
+import CryptoKit
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -28,6 +30,8 @@ final class SessionStore {
     private(set) var phase: Phase = .loading
     private(set) var office: Office?
     private(set) var member: Member?
+    /// Hesaba bağlı giriş sağlayıcıları ("password", "google.com", "apple.com").
+    private(set) var linkedProviders: Set<String> = []
 
     /// Ofisin anlık verileri (projeler, hizmet türleri, kişiler).
     let officeData = OfficeStore()
@@ -52,6 +56,7 @@ final class SessionStore {
     // MARK: - Oturum durumu
 
     private func authChanged(_ user: User?) async {
+        refreshProviders()
         guard let user else {
             officeData.stop()
             office = nil
@@ -211,6 +216,225 @@ final class SessionStore {
             .updateData(["mustChangePassword": false])
         member.mustChangePassword = false
         self.member = member
+    }
+
+    // MARK: - Apple ile Giriş
+
+    enum AppleMode {
+        case signIn
+        /// Oturumdaki hesaba Apple hesabını bağla.
+        case link
+        /// Hassas işlem öncesi kimliği yeniden doğrula.
+        case reauthenticate
+    }
+
+    /// Kullanıcı Apple penceresini kapattı; hata gösterilmez.
+    struct AppleCancelled: Error {}
+
+    @ObservationIgnored private var appleNonce: String?
+
+    var isAppleLinked: Bool { linkedProviders.contains("apple.com") }
+
+    private func refreshProviders() {
+        linkedProviders = Set(Auth.auth().currentUser?.providerData.map(\.providerID) ?? [])
+    }
+
+    /// SignInWithAppleButton isteğini hazırlar (tek kullanımlık nonce ile).
+    func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
+        let nonce = Self.randomNonce()
+        appleNonce = nonce
+        request.requestedScopes = [.fullName, .email]
+        request.nonce = Self.sha256(nonce)
+    }
+
+    /// Apple penceresinin sonucunu Firebase'e iletir. Apple yetkilendirme
+    /// kodunu döndürür (hesap silinirken Apple erişimini iptal etmek için).
+    @discardableResult
+    func completeApple(_ result: Result<ASAuthorization, Error>, mode: AppleMode) async throws -> String? {
+        let authorization: ASAuthorization
+        switch result {
+        case .success(let value):
+            authorization = value
+        case .failure(let error):
+            if (error as? ASAuthorizationError)?.code == .canceled { throw AppleCancelled() }
+            throw SignInError("Apple ile giriş tamamlanamadı: \(error.localizedDescription)")
+        }
+        guard let apple = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let tokenData = apple.identityToken,
+              let idToken = String(data: tokenData, encoding: .utf8),
+              let nonce = appleNonce else {
+            throw SignInError("Apple kimlik bilgisi alınamadı.")
+        }
+        appleNonce = nil
+        let credential = OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: nonce, fullName: apple.fullName)
+        let code = apple.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+
+        do {
+            switch mode {
+            case .signIn:
+                let result = try await Auth.auth().signIn(with: credential)
+                await saveAppleName(apple.fullName, for: result.user)
+            case .link:
+                guard let user = Auth.auth().currentUser else { throw SignInError("Oturum bulunamadı.") }
+                let result = try await user.link(with: credential)
+                await saveAppleName(apple.fullName, for: result.user)
+            case .reauthenticate:
+                guard let user = Auth.auth().currentUser else { throw SignInError("Oturum bulunamadı.") }
+                try await user.reauthenticate(with: credential)
+                _ = try await user.getIDTokenResult(forcingRefresh: true)
+            }
+        } catch let error as SignInError {
+            throw error
+        } catch {
+            let code = (error as NSError).code
+            switch code {
+            case AuthErrorCode.accountExistsWithDifferentCredential.rawValue,
+                 AuthErrorCode.emailAlreadyInUse.rawValue:
+                throw SignInError("Bu e-posta adresiyle zaten bir Ruhsat360 hesabınız var. Önce Google veya şifrenizle giriş yapın, ardından Hesap sayfasından \"Apple hesabını bağla\"yı kullanın.")
+            case AuthErrorCode.credentialAlreadyInUse.rawValue:
+                throw SignInError("Bu Apple hesabı başka bir Ruhsat360 hesabına bağlı.")
+            case AuthErrorCode.providerAlreadyLinked.rawValue:
+                break
+            case AuthErrorCode.userMismatch.rawValue:
+                throw SignInError("Hesabınıza bağlı Apple hesabıyla doğrulama yapın.")
+            default:
+                throw SignInError("Apple ile işlem tamamlanamadı: \(error.localizedDescription)")
+            }
+        }
+        refreshProviders()
+        return code
+    }
+
+    /// Apple yalnızca ilk girişte ad bilgisi verir; hesapta ad yoksa kaydedilir.
+    private func saveAppleName(_ name: PersonNameComponents?, for user: User) async {
+        guard user.displayName?.isEmpty ?? true, let name else { return }
+        let formatted = PersonNameComponentsFormatter.localizedString(from: name, style: .default)
+        guard !formatted.isEmpty else { return }
+        let change = user.createProfileChangeRequest()
+        change.displayName = formatted
+        try? await change.commitChanges()
+    }
+
+    /// Hesap silinirken Apple'daki uygulama erişimini iptal eder (Apple şartı).
+    func revokeApple(authorizationCode: String) async {
+        do {
+            try await Auth.auth().revokeToken(withAuthorizationCode: authorizationCode)
+        } catch {
+            // İptal başarısız olsa da hesap silme sürer; kullanıcı Apple
+            // Kimliği ayarlarından erişimi elle kaldırabilir.
+            print("Apple erişimi iptal edilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    private static func randomNonce(length: Int = 32) -> String {
+        let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
+        var bytes = [UInt8](repeating: 0, count: length)
+        let status = SecRandomCopyBytes(kSecRandomDefault, length, &bytes)
+        precondition(status == errSecSuccess, "Güvenli rastgele sayı üretilemedi")
+        return String(bytes.map { charset[Int($0) % charset.count] })
+    }
+
+    private static func sha256(_ input: String) -> String {
+        SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - Hesap silme
+
+    enum AccountDeletionResult {
+        case deleted
+        /// Ofisin başka yöneticisi yok; ofis de silinecek, ad yazılarak onaylanmalı.
+        case needsOfficeConfirmation(officeName: String, memberCount: Int)
+    }
+
+    enum ReauthMethod { case apple, password, google }
+
+    /// Yeniden doğrulamada kullanılacak yöntem. Apple bağlıysa Apple tercih
+    /// edilir: hesap silinirken Apple erişimini iptal etmek için kod gerekir.
+    var reauthMethod: ReauthMethod {
+        if linkedProviders.contains("apple.com") { return .apple }
+        if linkedProviders.contains("password") { return .password }
+        return .google
+    }
+
+    /// Hesap e-posta/şifreyle mi açılmış (yeniden doğrulamada şifre sorulur)?
+    var usesPasswordSignIn: Bool { reauthMethod == .password }
+
+    var currentEmail: String? { Auth.auth().currentUser?.email }
+
+    /// Hesap silme gibi hassas işlemlerden önce kimliği yeniden doğrular.
+    func reauthenticate(password: String?) async throws {
+        guard let user = Auth.auth().currentUser else { throw SignInError("Oturum bulunamadı.") }
+        let credential: AuthCredential
+        if usesPasswordSignIn {
+            guard let password, !password.isEmpty, let email = user.email else {
+                throw SignInError("Şifrenizi girin.")
+            }
+            credential = EmailAuthProvider.credential(withEmail: email, password: password)
+        } else {
+            guard let presenter = Self.presentationAnchor() else {
+                throw SignInError("Giriş penceresi açılamadı.")
+            }
+            let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
+            guard let idToken = result.user.idToken?.tokenString else {
+                throw SignInError("Google doğrulaması tamamlanamadı.")
+            }
+            credential = GoogleAuthProvider.credential(
+                withIDToken: idToken,
+                accessToken: result.user.accessToken.tokenString
+            )
+        }
+        do {
+            try await user.reauthenticate(with: credential)
+        } catch {
+            let code = (error as NSError).code
+            if code == AuthErrorCode.wrongPassword.rawValue || code == AuthErrorCode.invalidCredential.rawValue {
+                throw SignInError("Şifre hatalı.")
+            }
+            if code == AuthErrorCode.userMismatch.rawValue {
+                throw SignInError("Bu hesapla giriş yapmış olduğunuz Google hesabını seçin.")
+            }
+            throw SignInError("Kimlik doğrulanamadı: \(error.localizedDescription)")
+        }
+        // Sunucunun yeni giriş zamanını görmesi için kimlik belirteci yenilenir.
+        _ = try await user.getIDTokenResult(forcingRefresh: true)
+    }
+
+    /// Hesabı sunucuda siler (deleteMyAccount). Ofis de silinecekse önce
+    /// `needsOfficeConfirmation` döner; ofis adıyla tekrar çağrılmalıdır.
+    func deleteAccount(confirmOfficeName: String? = nil) async throws -> AccountDeletionResult {
+        var payload: [String: Any] = [:]
+        if let confirmOfficeName {
+            payload = ["deleteOffice": true, "confirmOfficeName": confirmOfficeName]
+        }
+        do {
+            _ = try await Functions.functions(region: functionsRegion)
+                .httpsCallable("deleteMyAccount")
+                .call(payload)
+        } catch {
+            let nsError = error as NSError
+            guard nsError.domain == FunctionsErrorDomain else {
+                throw SignInError("Hesap silinemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.")
+            }
+            let details = nsError.userInfo[FunctionsErrorDetailsKey] as? [String: Any]
+            switch details?["reason"] as? String {
+            case "OFFICE_DELETE_REQUIRED":
+                return .needsOfficeConfirmation(
+                    officeName: details?["officeName"] as? String ?? "",
+                    memberCount: details?["memberCount"] as? Int ?? 0
+                )
+            case "REAUTH_REQUIRED":
+                throw SignInError("Güvenlik için kimliğinizi yeniden doğrulayıp tekrar deneyin.")
+            default:
+                throw SignInError(nsError.localizedDescription)
+            }
+        }
+
+        // Hesap sunucuda silindi; yerel oturumu ve cihaz kaydını temizle.
+        await PushManager.shared.disable()
+        officeData.stop()
+        GIDSignIn.sharedInstance.signOut()
+        try? Auth.auth().signOut()
+        return .deleted
     }
 
     // MARK: - Yardımcılar

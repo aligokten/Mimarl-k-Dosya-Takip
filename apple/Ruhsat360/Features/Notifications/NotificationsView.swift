@@ -25,7 +25,9 @@ struct NotificationsView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .glassRow()
             }
+            .brandBackground()
             .overlay {
                 if store.notifications.isEmpty {
                     ContentUnavailableView("Bildirim yok", systemImage: "bell.slash")
@@ -70,7 +72,7 @@ struct NotificationRow: View {
                     .filter { !$0.isEmpty }
                     .joined(separator: " · "))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.muted)
             }
         }
         .padding(.vertical, 2)
