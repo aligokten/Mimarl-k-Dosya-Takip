@@ -1,0 +1,10 @@
+# Xcode projesi project.yml'den üretilir (xcodegen generate)
+*.xcodeproj/
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+
+# XcodeGen'in project.yml'den ürettiği Info.plist
+Ruhsat360/Info.plist
