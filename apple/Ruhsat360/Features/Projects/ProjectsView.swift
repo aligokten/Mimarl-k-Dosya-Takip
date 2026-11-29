@@ -54,19 +54,32 @@ struct ProjectsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
+                FilterBar(selection: $filter, counts: counts)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+
                 if let message = store.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
+                        .font(.brand(.callout))
+                        .foregroundStyle(Brand.red)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(filtered) { project in
                     ProjectRow(
                         project: project,
                         clientName: store.contact(id: project.clientId)?.name,
-                        percent: store.percent(of: project)
+                        progress: store.progress(of: project),
+                        isSelected: selection == project.id
                     )
                     .tag(project.id)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
             }
+            .listStyle(.plain)
+            .brandBackground()
             .overlay {
                 if !store.projectsLoaded {
                     ProgressView("Projeler yükleniyor…")
@@ -86,20 +99,12 @@ struct ProjectsView: View {
             .searchable(text: $search, prompt: "Proje, müşteri, ada/parsel")
             .toolbar {
                 ToolbarItemGroup {
-                    Picker("Durum", selection: $filter) {
-                        ForEach(StatusFilter.allCases) { item in
-                            Text(item.label).tag(item)
-                        }
-                    }
-                    .pickerStyle(.menu)
-
                     NotificationsButton(action: onShowNotifications)
-
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }
             }
             #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 300, ideal: 360)
+            .navigationSplitViewColumnWidth(min: 320, ideal: 380)
             #endif
         } detail: {
             if let project = store.project(id: selection) {
@@ -111,53 +116,129 @@ struct ProjectsView: View {
                     systemImage: "folder",
                     description: Text("Ayrıntılarını görmek için listeden bir proje seçin.")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppBackground())
             }
+        }
+    }
+
+    private var counts: [StatusFilter: Int] {
+        var result: [StatusFilter: Int] = [:]
+        for item in StatusFilter.allCases {
+            result[item] = store.projects.filter { item.matches($0.status) }.count
+        }
+        return result
+    }
+}
+
+/// Durum filtresi: yatay kaydırılan haplar (web: durum sütunları).
+private struct FilterBar: View {
+    @Binding var selection: ProjectsView.StatusFilter
+    let counts: [ProjectsView.StatusFilter: Int]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ProjectsView.StatusFilter.allCases) { item in
+                    let active = item == selection
+                    Button {
+                        selection = item
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(item.label)
+                            Text("\(counts[item] ?? 0)")
+                                .foregroundStyle(active ? Color.white.opacity(0.85) : Brand.muted)
+                        }
+                        .font(.brand(.subheadline, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.white : Brand.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(active ? Brand.orange : Brand.glassFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(active ? Color.clear : Brand.hairline))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 4)
         }
     }
 }
 
+/// Proje kartı (web: ProjectCard).
 struct ProjectRow: View {
     let project: Project
     let clientName: String?
-    let percent: Int
+    let progress: (done: Int, total: Int)
+    var isSelected = false
+
+    private var percent: Int {
+        progress.total > 0 ? Int((Double(progress.done) / Double(progress.total) * 100).rounded()) : 0
+    }
+
+    private var barColor: Color {
+        if progress.total == 0 { return Brand.slate }
+        return percent == 100 ? Brand.blue : Brand.orange
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                if let priority = project.priority, priority == .high {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(priority.color)
-                        .accessibilityLabel("Yüksek öncelik")
-                }
-                Text(project.name)
-                    .font(.headline)
-                    .lineLimit(2)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center) {
+                let priority = project.priority ?? .medium
+                Label(priority.label, systemImage: "flag.fill")
+                    .font(.brand(.caption, weight: .semibold))
+                    .foregroundStyle(priority.color)
+                    .accessibilityLabel("\(priority.label) öncelik")
                 Spacer(minLength: 8)
                 StatusBadge(status: project.status)
             }
-            if let clientName {
-                Text(clientName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(project.name)
+                    .font(.brand(.headline, weight: .bold))
+                    .foregroundStyle(Brand.ink)
+                    .lineLimit(2)
+                Text(clientName ?? "-")
+                    .font(.brand(.caption))
+                    .foregroundStyle(Brand.muted)
+                let place = [project.locationLine, project.parcelLine ?? ""]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " — ")
+                if !place.isEmpty {
+                    Label(place, systemImage: "mappin.and.ellipse")
+                        .font(.brand(.caption))
+                        .foregroundStyle(Brand.muted)
+                        .lineLimit(1)
+                }
             }
-            let place = [project.locationLine, project.parcelLine ?? ""]
-                .filter { !$0.isEmpty }
-                .joined(separator: " — ")
-            if !place.isEmpty {
-                Label(place, systemImage: "mappin.and.ellipse")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+
+            VStack(spacing: 6) {
+                HStack {
+                    Text("İlerleme")
+                        .font(.brand(.caption, weight: .medium))
+                        .foregroundStyle(Brand.muted)
+                    Spacer()
+                    Text(progress.total > 0 ? "\(progress.done)/\(progress.total)" : "-")
+                        .font(.brand(.caption, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Brand.ink)
+                }
+                BrandProgressBar(percent: progress.total > 0 ? max(percent, 4) : 0, color: barColor)
             }
-            HStack(spacing: 8) {
-                ProgressView(value: Double(percent), total: 100)
-                    .tint(project.status.color)
-                Text("%\(percent)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+
+            Rectangle().fill(Brand.hairline).frame(height: 1)
+
+            HStack(spacing: 6) {
+                if let target = DateText.day(project.nextTargetDate) {
+                    Chip(text: target, systemImage: "calendar")
+                }
+                Chip(text: "\(project.services.count) hizmet")
+                Spacer(minLength: 0)
+                Chip(text: "\(project.documents.count)", systemImage: "paperclip")
+                    .accessibilityLabel("\(project.documents.count) evrak")
             }
         }
-        .padding(.vertical, 4)
+        .glassCard(cornerRadius: 22, highlighted: isSelected)
+        .contentShape(RoundedRectangle(cornerRadius: 22))
     }
 }
 
@@ -165,11 +246,6 @@ struct StatusBadge: View {
     let status: ProjectStatus
 
     var body: some View {
-        Text(status.label)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .foregroundStyle(status.color)
-            .background(status.color.opacity(0.12), in: Capsule())
+        Pill(text: status.label, color: status.color)
     }
 }

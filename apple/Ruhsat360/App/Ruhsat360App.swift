@@ -10,6 +10,7 @@ struct Ruhsat360App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
     @State private var session: SessionStore
+    @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark.rawValue
 
     init() {
         FirebaseApp.configure()
@@ -25,6 +26,8 @@ struct Ruhsat360App: App {
             RootView()
                 .environment(session)
                 .tint(Brand.orange)
+                .font(.brand(.body))
+                .preferredColorScheme((AppearancePreference(rawValue: appearance) ?? .dark).colorScheme)
                 .onOpenURL { url in
                     _ = GIDSignIn.sharedInstance.handle(url)
                 }

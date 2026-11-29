@@ -27,10 +27,12 @@ struct HomeView: View {
 struct AccountView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark.rawValue
 
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 if let office = session.office {
                     Section("Ofis") {
                         LabeledContent("Ad", value: office.name)
@@ -46,14 +48,24 @@ struct AccountView: View {
                         LabeledContent("Rol", value: member.roleLabel)
                     }
                 }
+                Section("Görünüm") {
+                    Picker("Tema", selection: $appearance) {
+                        ForEach(AppearancePreference.allCases) { item in
+                            Text(item.label).tag(item.rawValue)
+                        }
+                    }
+                }
                 Section {
                     Button("Çıkış Yap", role: .destructive) {
                         dismiss()
                         session.signOut()
                     }
                 }
+                }
+                .glassRow()
             }
             .formStyle(.grouped)
+            .brandBackground()
             .navigationTitle("Hesap")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -9,72 +9,89 @@ struct SignInView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 BrandHeader()
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 4)
 
-                Text("Ofis Dosya Takip Sistemi")
-                    .font(.title2.bold())
-                Text("Çalışansanız e-posta ve şifrenizle giriş yapın. İlk girişte yöneticinizin verdiği geçici şifreyi kullanın; ardından yeni şifre belirlersiniz.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Ofis Dosya Takip Sistemi")
+                        .font(.brand(.title2, weight: .bold))
+                        .foregroundStyle(Brand.ink)
+                    Text("Çalışansanız e-posta ve şifrenizle giriş yapın. İlk girişte yöneticinizin verdiği geçici şifreyi kullanın; ardından yeni şifre belirlersiniz.")
+                        .font(.brand(.callout))
+                        .foregroundStyle(Brand.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    TextField("E-posta", text: $email)
+                    fieldLabel("E-posta")
+                    TextField("ornek@ofis.com", text: $email)
                         .textContentType(.username)
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         #endif
-                    SecureField("Şifre", text: $password)
+                    fieldLabel("Şifre")
+                    SecureField("••••••••", text: $password)
                         .textContentType(.password)
                         .onSubmit(signInWithEmail)
                 }
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.brand)
 
                 if let errorMessage {
                     Text(errorMessage)
-                        .font(.callout)
-                        .foregroundStyle(.red)
+                        .font(.brand(.callout))
+                        .foregroundStyle(Brand.red)
                 }
 
                 Button(action: signInWithEmail) {
-                    Text("Giriş Yap")
-                        .frame(maxWidth: .infinity)
+                    if busy {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text("Giriş Yap")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(.brandPrimary)
                 .disabled(busy)
 
                 HStack {
-                    VStack { Divider() }
-                    Text("veya").font(.footnote).foregroundStyle(.secondary)
-                    VStack { Divider() }
+                    Rectangle().fill(Brand.hairline).frame(height: 1)
+                    Text("veya").font(.brand(.footnote)).foregroundStyle(Brand.muted)
+                    Rectangle().fill(Brand.hairline).frame(height: 1)
                 }
 
                 Text("Ofis yöneticisiyseniz Google ile girin")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.brand(.footnote))
+                    .foregroundStyle(Brand.muted)
                     .frame(maxWidth: .infinity)
 
                 Button(action: signInWithGoogle) {
-                    Label("Google ile Giriş Yap (Yönetici)", systemImage: "person.badge.key")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        Text("G")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(hex: 0x4285F4))
+                            .accessibilityHidden(true)
+                        Text("Google ile Giriş Yap (Yönetici)")
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(.brandSecondary)
                 .disabled(busy)
-
-                if busy {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
             }
-            .padding(32)
+            .glassCard(cornerRadius: 28, padding: 28)
             .frame(maxWidth: 460)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 40)
             .frame(maxWidth: .infinity)
         }
+        .background(AppBackground())
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.brand(.subheadline, weight: .medium))
+            .foregroundStyle(Brand.ink)
+            .padding(.bottom, -6)
     }
 
     private func signInWithEmail() {

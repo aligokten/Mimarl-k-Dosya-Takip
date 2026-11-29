@@ -107,6 +107,10 @@ final class OfficeStore {
         project.percent(serviceTypes: serviceTypes)
     }
 
+    func progress(of project: Project) -> (done: Int, total: Int) {
+        project.progress(serviceTypes: serviceTypes)
+    }
+
     // MARK: - Bildirimler (doğrudan Firestore; kurallar yalnızca sahibine izin verir)
 
     func markRead(_ notification: AppNotification) {

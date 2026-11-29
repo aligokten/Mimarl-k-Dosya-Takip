@@ -31,8 +31,10 @@ struct ContactsView: View {
                 ForEach(filtered) { contact in
                     ContactRow(contact: contact, projectCount: store.projects(for: contact.id).count)
                         .tag(contact.id)
+                        .glassRow()
                 }
             }
+            .brandBackground()
             .overlay {
                 if filtered.isEmpty {
                     if search.isEmpty {
@@ -81,6 +83,8 @@ struct ContactsView: View {
                         systemImage: "person.crop.rectangle",
                         description: Text("Ayrıntılarını görmek için listeden bir kişi seçin.")
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppBackground())
                 }
             }
         }
@@ -99,12 +103,12 @@ struct ContactRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(contact.name).font(.headline).lineLimit(1)
+                Text(contact.name).font(.brand(.headline, weight: .semibold)).foregroundStyle(Brand.ink).lineLimit(1)
                 Spacer(minLength: 8)
                 if projectCount > 0 {
                     Label("\(projectCount)", systemImage: "folder")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.muted)
                         .accessibilityLabel("\(projectCount) proje")
                 }
             }
@@ -116,7 +120,7 @@ struct ContactRow: View {
                 }
             }
             if let phone = contact.phone {
-                Text(phone).font(.caption).foregroundStyle(.secondary)
+                Text(phone).font(.caption).foregroundStyle(Brand.muted)
             }
         }
         .padding(.vertical, 2)
@@ -127,11 +131,6 @@ struct RoleChip: View {
     let role: ContactRole
 
     var body: some View {
-        Text(role.shortLabel)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(role.color)
-            .background(role.color.opacity(0.12), in: Capsule())
+        Pill(text: role.shortLabel, color: role.color)
     }
 }

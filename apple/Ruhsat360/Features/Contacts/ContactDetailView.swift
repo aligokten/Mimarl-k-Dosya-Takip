@@ -7,9 +7,10 @@ struct ContactDetailView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(contact.name).font(.title2.bold())
+                    Text(contact.name).font(.brand(.title2, weight: .bold)).foregroundStyle(Brand.ink)
                     if !contact.roles.isEmpty {
                         HStack(spacing: 4) {
                             ForEach(contact.roles) { RoleChip(role: $0) }
@@ -34,12 +35,16 @@ struct ContactDetailView: View {
                         NavigationLink {
                             ProjectDetailView(project: project)
                         } label: {
-                            ProjectRow(project: project, clientName: nil, percent: store.percent(of: project))
+                            ProjectRow(project: project, clientName: nil, progress: store.progress(of: project))
                         }
+                        .listRowBackground(Color.clear)
                     }
                 }
             }
+            }
+            .glassRow()
         }
+        .brandBackground()
         .navigationTitle(contact.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -114,7 +119,7 @@ struct ContactDetailView: View {
     private func actionRow(_ title: String, _ value: String, url: URL?, icon: String) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.caption).foregroundStyle(Brand.muted)
                 Text(value).textSelection(.enabled)
             }
             Spacer()

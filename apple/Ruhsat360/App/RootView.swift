@@ -8,8 +8,12 @@ struct RootView: View {
         Group {
             switch session.phase {
             case .loading:
-                ProgressView("Yükleniyor…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 18) {
+                    BrandHeader()
+                    ProgressView()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppBackground())
             case .signedOut:
                 SignInView()
             case .noOffice(let email):
@@ -49,22 +53,27 @@ struct StatusView: View {
     var showsRetry = false
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             BrandHeader()
+                .padding(.bottom, 6)
             Text(title)
-                .font(.title2.bold())
+                .font(.brand(.title2, weight: .bold))
+                .foregroundStyle(Brand.ink)
             Text(message)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .font(.brand(.callout))
+                .foregroundStyle(Brand.muted)
+                .fixedSize(horizontal: false, vertical: true)
             if showsRetry {
                 Button("Tekrar Dene") { Task { await session.reload() } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.brandPrimary)
             }
             Button("Çıkış Yap") { session.signOut() }
-                .buttonStyle(.bordered)
+                .buttonStyle(.brandSecondary)
         }
-        .padding(32)
+        .glassCard(cornerRadius: 28, padding: 28)
         .frame(maxWidth: 460)
+        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppBackground())
     }
 }

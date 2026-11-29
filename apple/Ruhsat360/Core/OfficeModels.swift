@@ -29,8 +29,8 @@ enum ProjectStatus: String, CaseIterable {
     var color: Color {
         switch self {
         case .ongoing: return Brand.orange
-        case .completed: return .blue
-        case .stopped: return .gray
+        case .completed: return Brand.blue
+        case .stopped: return Brand.slate
         }
     }
 }
@@ -50,9 +50,9 @@ enum Priority: String {
 
     var color: Color {
         switch self {
-        case .low: return .green
-        case .medium: return .orange
-        case .high: return .red
+        case .low: return Brand.emerald
+        case .medium: return Brand.amber
+        case .high: return Brand.red
         }
     }
 }
@@ -104,9 +104,9 @@ enum ContactRole: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .client: return .blue
-        case .landOwner: return .orange
-        case .contractor: return .purple
+        case .client: return Brand.blue
+        case .landOwner: return Brand.amber
+        case .contractor: return Brand.violet
         }
     }
 }
@@ -332,8 +332,8 @@ struct Project: Identifiable {
         return parts.isEmpty ? nil : parts.joined(separator: " / ")
     }
 
-    /// Tamamlanma yüzdesi — web panelindeki buildPublicShare ile aynı hesap.
-    func percent(serviceTypes: [String: ServiceType]) -> Int {
+    /// Tamamlanan ve toplam aşama sayısı — web panelindeki buildPublicShare ile aynı hesap.
+    func progress(serviceTypes: [String: ServiceType]) -> (done: Int, total: Int) {
         var total = 0
         var done = 0
         for service in services {
@@ -346,8 +346,19 @@ struct Project: Identifiable {
                 done += stages.filter { service.completedStageIds.contains($0.id) }.count
             }
         }
+        return (done, total)
+    }
+
+    /// Tamamlanma yüzdesi.
+    func percent(serviceTypes: [String: ServiceType]) -> Int {
+        let (done, total) = progress(serviceTypes: serviceTypes)
         if total > 0 { return Int((Double(done) / Double(total) * 100).rounded()) }
         return status == .completed ? 100 : 0
+    }
+
+    /// Devam eden hizmetlerin en yakın hedef tarihi.
+    var nextTargetDate: String? {
+        services.filter { $0.status == .ongoing }.compactMap(\.targetDate).sorted().first
     }
 }
 
