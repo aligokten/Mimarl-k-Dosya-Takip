@@ -296,11 +296,20 @@ service cloud.firestore {
       allow create: if canCreateNewOffice();
 
       // Paket/abonelik ve sahiplik alanlarını yalnızca platform yöneticisi değiştirir.
+      // Çalışanlar yalnızca karşılama kartı alanlarını değiştirebilir; ofis
+      // ayarları yöneticiye aittir. API anahtarı gibi sırlar ofis belgesine
+      // yazılamaz (belge tüm üyelere okunur).
       allow update: if isPlatformAdmin() ||
         (
           hasOfficeAccess(officeId) &&
           !changesAny(['ownerUid', 'plan', 'accessStatus', 'subscriptionStatus',
-                       'maxMembers', 'accessUntil', 'trialEndsAt'])
+                       'maxMembers', 'accessUntil', 'trialEndsAt']) &&
+          (!('geminiKey' in request.resource.data) || !changesAny(['geminiKey'])) &&
+          (
+            isOfficeAdmin(officeId) ||
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['onboardingHidden', 'onboardingCompletedAt', 'updatedAt'])
+          )
         );
 
       allow delete: if isPlatformAdmin();

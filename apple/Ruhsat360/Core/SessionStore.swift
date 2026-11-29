@@ -231,7 +231,10 @@ final class SessionStore {
     /// Kullanıcı Apple penceresini kapattı; hata gösterilmez.
     struct AppleCancelled: Error {}
 
-    @ObservationIgnored private var appleNonce: String?
+    /// Gönderilen isteklerin nonce'ları (SHA256 özeti → ham değer). Düğme
+    /// isteği birden fazla kez hazırlayabildiği için tek bir değişken yerine
+    /// kimlik belirtecindeki özetle eşleştirilir.
+    @ObservationIgnored private var appleNonces: [String: String] = [:]
 
     var isAppleLinked: Bool { linkedProviders.contains("apple.com") }
 
@@ -242,9 +245,11 @@ final class SessionStore {
     /// SignInWithAppleButton isteğini hazırlar (tek kullanımlık nonce ile).
     func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
         let nonce = Self.randomNonce()
-        appleNonce = nonce
+        let hashed = Self.sha256(nonce)
+        if appleNonces.count > 8 { appleNonces.removeAll() }
+        appleNonces[hashed] = nonce
         request.requestedScopes = [.fullName, .email]
-        request.nonce = Self.sha256(nonce)
+        request.nonce = hashed
     }
 
     /// Apple penceresinin sonucunu Firebase'e iletir. Apple yetkilendirme
@@ -262,10 +267,11 @@ final class SessionStore {
         guard let apple = authorization.credential as? ASAuthorizationAppleIDCredential,
               let tokenData = apple.identityToken,
               let idToken = String(data: tokenData, encoding: .utf8),
-              let nonce = appleNonce else {
-            throw SignInError("Apple kimlik bilgisi alınamadı.")
+              let hashed = Self.jwtClaim("nonce", in: idToken),
+              let nonce = appleNonces[hashed] else {
+            throw SignInError("Apple kimlik bilgisi alınamadı. Tekrar deneyin.")
         }
-        appleNonce = nil
+        appleNonces.removeAll()
         let credential = OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: nonce, fullName: apple.fullName)
         let code = apple.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
 
@@ -332,6 +338,17 @@ final class SessionStore {
         let status = SecRandomCopyBytes(kSecRandomDefault, length, &bytes)
         precondition(status == errSecSuccess, "Güvenli rastgele sayı üretilemedi")
         return String(bytes.map { charset[Int($0) % charset.count] })
+    }
+
+    /// JWT gövdesinden bir alanı okur (imza doğrulaması Firebase'de yapılır).
+    private static func jwtClaim(_ name: String, in token: String) -> String? {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while payload.count % 4 != 0 { payload += "=" }
+        guard let data = Data(base64Encoded: payload),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json[name] as? String
     }
 
     private static func sha256(_ input: String) -> String {

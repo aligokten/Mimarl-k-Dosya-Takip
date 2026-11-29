@@ -231,3 +231,17 @@ test("AÇIK: push cihaz kaydına fazladan alan yazılamaz", async () => {
 test("AÇIK: çalışan başka bir üyeyi ofisten çıkaramaz", async () => {
   await assertFails(deleteDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp2")));
 });
+
+test("ofis yöneticisi ofis ayarını (Drive istemci kimliği) değiştirir", async () => {
+  await assertSucceeds(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1"), { driveClientId: "abc" }));
+});
+
+test("AÇIK: çalışan ofis adını/ayarlarını değiştiremez", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertFails(updateDoc(doc(db, "offices/o1"), { name: "Başka Ad" }));
+  await assertFails(updateDoc(doc(db, "offices/o1"), { driveClientId: "x" }));
+});
+
+test("AÇIK: ofis belgesine API anahtarı yazılamaz (yönetici dahil)", async () => {
+  await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1"), { geminiKey: "AIza-gizli" }));
+});

@@ -513,3 +513,73 @@ test("hesap silme: platform yöneticisi reddedilir", async () => {
   await expectCode(me.call(), "failed-precondition");
   assert.equal(await authUserExists(me.uid), true);
 });
+
+// ---------------------------------------------------------------------------
+// createWebsitePlatformInvite (web sitesi demo formu)
+// ---------------------------------------------------------------------------
+
+const INVITE_URL = `http://127.0.0.1:5001/${PROJECT_ID}/europe-west1/createWebsitePlatformInvite`;
+
+function postInvite(body, { origin = "http://localhost:5173", ip = "203.0.113.10" } = {}) {
+  return fetch(INVITE_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: origin, "X-Forwarded-For": ip },
+    body: JSON.stringify({ companyName: "Deneme Mimarlık", kvkkConsent: true, ...body }),
+  });
+}
+
+test("demo formu: geçerli başvuru davet ve kayıt oluşturur, e-posta hatası istemciye sızmaz", async () => {
+  const res = await postInvite({ email: "demo1@x.com" }, { ip: "203.0.113.1" });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.emailError, undefined);
+  const invite = await adminGet("platformInvites/demo1@x.com");
+  assert.equal(invite.plan, "TRIAL");
+  assert.equal(invite.companyName, "Deneme Mimarlık");
+});
+
+test("demo formu: izinsiz kaynak reddedilir", async () => {
+  const res = await postInvite({ email: "demo2@x.com" }, { origin: "https://kotu.example", ip: "203.0.113.2" });
+  assert.equal(res.status, 403);
+  assert.equal(await adminGet("platformInvites/demo2@x.com"), null);
+});
+
+test("demo formu: bot tuzağı dolu ise davet oluşmaz", async () => {
+  const res = await postInvite({ email: "bot@x.com", website: "http://spam" }, { ip: "203.0.113.3" });
+  assert.equal(res.status, 200);
+  assert.equal(await adminGet("platformInvites/bot@x.com"), null);
+});
+
+test("demo formu: var olan davetin süresi ve paketi formdan değiştirilemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "platformInvites/musteri@x.com"), {
+      email: "musteri@x.com", plan: "PRO", accessUntil: "2027-12-31", status: "USED",
+    });
+  });
+  const res = await postInvite({ email: "musteri@x.com" }, { ip: "203.0.113.4" });
+  assert.equal(res.status, 200);
+  const invite = await adminGet("platformInvites/musteri@x.com");
+  assert.equal(invite.plan, "PRO");
+  assert.equal(invite.accessUntil, "2027-12-31");
+  assert.equal(invite.status, "USED");
+});
+
+test("demo formu: aynı IP'den saatte 5'ten fazla başvuru reddedilir", async () => {
+  for (let i = 0; i < 5; i++) {
+    const res = await postInvite({ email: `seri${i}@x.com` }, { ip: "203.0.113.50" });
+    assert.equal(res.status, 200, `başvuru ${i + 1}`);
+  }
+  const blocked = await postInvite({ email: "seri9@x.com" }, { ip: "203.0.113.50" });
+  assert.equal(blocked.status, 429);
+  assert.equal(await adminGet("platformInvites/seri9@x.com"), null);
+});
+
+test("demo formu: aynı e-postaya günde 3'ten fazla başvuru reddedilir", async () => {
+  for (let i = 0; i < 3; i++) {
+    const res = await postInvite({ email: "tekrar@x.com" }, { ip: `198.51.100.${i}` });
+    assert.equal(res.status, 200, `başvuru ${i + 1}`);
+  }
+  const blocked = await postInvite({ email: "tekrar@x.com" }, { ip: "198.51.100.99" });
+  assert.equal(blocked.status, 429);
+});
