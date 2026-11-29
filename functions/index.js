@@ -4,6 +4,7 @@ const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const { FieldValue } = require("firebase-admin/firestore");
+const { getStorage, getDownloadURL } = require("firebase-admin/storage");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -1069,4 +1070,78 @@ exports.addProjectNote = onCall(PROJECT_REGION, async (request) => {
     text: "Projeye not eklendi",
   });
   return { noteId: note.id };
+});
+
+// Proje evrakı: dosya istemciden Storage'a (offices/{o}/projects/{p}/documents/)
+// yüklenir; bu fonksiyon dosyanın gerçekten orada olduğunu doğrular ve evrak
+// kaydını web panelindeki gibi projeye ekler (hareket + bildirim).
+exports.addProjectDocument = onCall(PROJECT_REGION, async (request) => {
+  const data = request.data || {};
+  const officeId = cleanText(data.officeId, 200);
+  const projectId = cleanText(data.projectId, 200);
+  const storagePath = cleanText(data.storagePath, 500);
+  const name = cleanText(data.name, 200);
+  const projectServiceId = cleanText(data.projectServiceId, 200);
+
+  if (!projectId || !storagePath || !name) {
+    throw new HttpsError("invalid-argument", "Proje, dosya ve evrak adı gerekli.");
+  }
+  const prefix = `offices/${officeId}/projects/${projectId}/documents/`;
+  if (!storagePath.startsWith(prefix) || storagePath.includes("..") || storagePath.length <= prefix.length) {
+    throw new HttpsError("invalid-argument", "Geçersiz dosya yolu.");
+  }
+
+  const { uid, name: whoName, office, officeRef } = await requireOfficeMember(request, officeId);
+  const who = { uid, name: whoName };
+
+  const file = getStorage().bucket().file(storagePath);
+  const [exists] = await file.exists();
+  if (!exists) {
+    throw new HttpsError("not-found", "Yüklenen dosya bulunamadı.");
+  }
+  const [metadata] = await file.getMetadata();
+  const url = await getDownloadURL(file);
+
+  const document = {
+    id: crypto.randomUUID(),
+    name,
+    kind: "DIJITAL",
+    url,
+    storagePath,
+    contentType: metadata.contentType || "application/octet-stream",
+    size: Number(metadata.size) || 0,
+    createdAt: new Date().toISOString(),
+  };
+  if (projectServiceId) document.projectServiceId = projectServiceId;
+
+  const projectRef = officeRef.collection("projects").doc(projectId);
+  const project = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(projectRef);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Proje bulunamadı.");
+    }
+    const current = snap.data() || {};
+    const documents = Array.isArray(current.documents) ? current.documents : [];
+    if (documents.some((d) => d && d.storagePath === storagePath)) {
+      return null; // aynı dosya zaten kayıtlı
+    }
+    const nextDocuments = [...documents, document];
+    tx.update(projectRef, { documents: nextDocuments, updatedAt: document.createdAt });
+    return { id: snap.id, ...current, documents: nextDocuments, updatedAt: document.createdAt };
+  });
+
+  if (!project) {
+    return { documentId: null, duplicate: true };
+  }
+
+  await afterProjectChange({
+    officeRef,
+    officeId,
+    office,
+    who,
+    project,
+    type: "EVRAK_YUKLENDI",
+    text: `"${name}" evrakı eklendi`,
+  });
+  return { documentId: document.id, duplicate: false };
 });

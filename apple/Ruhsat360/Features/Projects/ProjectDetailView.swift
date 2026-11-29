@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProjectDetailView: View {
     @Environment(OfficeStore.self) private var store
@@ -9,6 +10,21 @@ struct ProjectDetailView: View {
     @State private var newNote = ""
     @State private var savingNote = false
     @State private var errorMessage: String?
+
+    // Evrak ekleme
+    @State private var showScanner = false
+    @State private var showImporter = false
+    @State private var pendingUpload: PendingUpload?
+    @State private var uploadName = ""
+    @State private var uploading = false
+
+    /// Adı sorulmayı bekleyen dosya.
+    struct PendingUpload {
+        let data: Data
+        let fileExtension: String
+        let contentType: String
+        let suggestedName: String
+    }
 
     var body: some View {
         List {
@@ -30,6 +46,40 @@ struct ProjectDetailView: View {
             }
         }
         .onDisappear { feed.stop() }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showScanner) {
+            DocumentScanner { data in
+                showScanner = false
+                if let data {
+                    prepareUpload(PendingUpload(
+                        data: data,
+                        fileExtension: "pdf",
+                        contentType: "application/pdf",
+                        suggestedName: "Taranan evrak \(DateText.day(ISO8601DateFormatter.webStyle.string(from: Date())) ?? "")"
+                    ))
+                }
+            }
+            .ignoresSafeArea()
+        }
+        #endif
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.pdf, .image]) { result in
+            switch result {
+            case .success(let url):
+                importFile(at: url)
+            case .failure(let error):
+                errorMessage = "Dosya açılamadı: \(error.localizedDescription)"
+            }
+        }
+        .alert("Evrak adı", isPresented: Binding(
+            get: { pendingUpload != nil },
+            set: { if !$0 { pendingUpload = nil } }
+        )) {
+            TextField("Evrak adı", text: $uploadName)
+            Button("Vazgeç", role: .cancel) { pendingUpload = nil }
+            Button("Yükle") { startUpload() }
+        } message: {
+            Text("Evrak projeye bu adla eklenecek.")
+        }
         .alert(
             "İşlem tamamlanamadı",
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -54,6 +104,64 @@ struct ProjectDetailView: View {
                 errorMessage = error.localizedDescription
             }
             pendingStages.remove(key)
+        }
+    }
+
+    // MARK: - Evrak
+
+    private func importFile(at url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            let type = UTType(filenameExtension: url.pathExtension) ?? .data
+            let isPDF = type.conforms(to: .pdf)
+            guard isPDF || type.conforms(to: .image) else {
+                errorMessage = "Yalnızca PDF ve görsel dosyalar eklenebilir."
+                return
+            }
+            prepareUpload(PendingUpload(
+                data: data,
+                fileExtension: url.pathExtension.isEmpty ? (isPDF ? "pdf" : "jpg") : url.pathExtension,
+                contentType: type.preferredMIMEType ?? (isPDF ? "application/pdf" : "image/jpeg"),
+                suggestedName: url.deletingPathExtension().lastPathComponent
+            ))
+        } catch {
+            errorMessage = "Dosya okunamadı: \(error.localizedDescription)"
+        }
+    }
+
+    private func prepareUpload(_ upload: PendingUpload) {
+        guard upload.data.count < OfficeStore.maxDocumentBytes else {
+            errorMessage = "Dosya 25 MB'tan büyük olamaz."
+            return
+        }
+        uploadName = upload.suggestedName
+        pendingUpload = upload
+    }
+
+    private func startUpload() {
+        guard let upload = pendingUpload else { return }
+        let name = uploadName.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingUpload = nil
+        guard !name.isEmpty else {
+            errorMessage = "Evrak adı boş olamaz."
+            return
+        }
+        uploading = true
+        Task {
+            do {
+                try await store.uploadDocument(
+                    projectId: project.id,
+                    name: name,
+                    data: upload.data,
+                    fileExtension: upload.fileExtension,
+                    contentType: upload.contentType
+                )
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            uploading = false
         }
     }
 
@@ -197,35 +305,59 @@ struct ProjectDetailView: View {
         }
     }
 
-    @ViewBuilder
     private var documentsSection: some View {
-        if !project.documents.isEmpty {
-            Section("Evraklar") {
-                ForEach(project.documents) { document in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(document.name)
-                            HStack(spacing: 6) {
-                                Text(document.kindLabel)
-                                if let place = document.physicalLocation {
-                                    Text("· \(place)")
-                                }
-                                if let expiry = DateText.day(document.expiryDate) {
-                                    Text("· \(expiry) tarihine kadar")
-                                }
+        Section {
+            ForEach(project.documents) { document in
+                HStack {
+                    Image(systemName: document.isPDF ? "doc.richtext" : document.isImage ? "photo" : "doc")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(document.name)
+                        HStack(spacing: 6) {
+                            Text(document.kindLabel)
+                            if let place = document.physicalLocation {
+                                Text("· \(place)")
                             }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if let url = document.url {
-                            Link(destination: url) {
-                                Image(systemName: "arrow.up.forward.square")
+                            if let expiry = DateText.day(document.expiryDate) {
+                                Text("· \(expiry) tarihine kadar")
                             }
-                            .accessibilityLabel("\(document.name) aç")
                         }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let url = document.url {
+                        Link(destination: url) {
+                            Image(systemName: "arrow.up.forward.square")
+                        }
+                        .accessibilityLabel("\(document.name) aç")
                     }
                 }
+            }
+            if uploading {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Yükleniyor…").foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Evraklar")
+                Spacer()
+                Menu {
+                    #if os(iOS)
+                    if DocumentScanner.isSupported {
+                        Button("Belge Tara", systemImage: "doc.viewfinder") { showScanner = true }
+                    }
+                    #endif
+                    Button("Dosya Seç", systemImage: "folder") { showImporter = true }
+                } label: {
+                    Label("Evrak Ekle", systemImage: "plus.circle")
+                        .labelStyle(.iconOnly)
+                        .font(.body)
+                }
+                .disabled(uploading)
+                .accessibilityLabel("Evrak ekle")
             }
         }
     }

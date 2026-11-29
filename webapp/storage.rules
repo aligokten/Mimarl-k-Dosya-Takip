@@ -1,12 +1,53 @@
 rules_version = '2';
+
+// Firebase Storage kuralları. Firestore kurallarıyla aynı erişim modeli:
+// ofis dosyalarını yalnızca o ofisin aktif üyeleri görebilir/yükleyebilir.
+// Testler: rules-test/storage.test.mjs
 service firebase.storage {
   match /b/{bucket}/o {
     function signedIn() {
       return request.auth != null;
     }
-    // Mevzuat PDF'leri ve sohbet dosyaları: girişli kullanıcılar okuyup
-    // yükleyebilir. (Yönetici-yalnızca gibi ince kontroller uygulama
-    // tarafında yapılır; Storage kuralları Firestore üyeliğini göremez.)
+
+    function officePath(officeId) {
+      return /databases/(default)/documents/offices/$(officeId);
+    }
+
+    function isOfficeMember(officeId) {
+      return signedIn() &&
+        firestore.exists(/databases/(default)/documents/offices/$(officeId)/members/$(request.auth.uid));
+    }
+
+    // Firestore kurallarındaki isOfficeActive ile aynı.
+    function isOfficeActive(officeId) {
+      let office = firestore.get(officePath(officeId)).data;
+      return office.get('accessStatus', null) == null ||
+        office.get('accessStatus', '') in ['', 'ACTIVE', 'TRIAL'] ||
+        office.get('subscriptionStatus', '') in ['ACTIVE', 'TRIAL'];
+    }
+
+    function hasOfficeAccess(officeId) {
+      return isOfficeMember(officeId) && isOfficeActive(officeId);
+    }
+
+    // Proje evrakı: PDF veya görsel, en fazla 25 MB.
+    function isAllowedDocument() {
+      return request.resource.size < 25 * 1024 * 1024 &&
+        (request.resource.contentType == 'application/pdf' ||
+         request.resource.contentType.matches('image/.*'));
+    }
+
+    // Proje evrakları: offices/{officeId}/projects/{projectId}/documents/{dosya}
+    // Evrak kaydı (projedeki documents listesi) addProjectDocument
+    // fonksiyonuyla yazılır. Yüklenen dosya değiştirilemez.
+    match /offices/{officeId}/projects/{projectId}/documents/{fileName} {
+      allow read, delete: if hasOfficeAccess(officeId);
+      allow create: if hasOfficeAccess(officeId) && isAllowedDocument();
+      allow update: if false;
+    }
+
+    // Eski yollar (web: mevzuat PDF'leri ve sohbet dosyaları). Ofis bazlı
+    // değiller; ofis yoluna taşınana kadar davranış değiştirilmedi.
     match /mevzuat/{allPaths=**} {
       allow read, write: if signedIn();
     }

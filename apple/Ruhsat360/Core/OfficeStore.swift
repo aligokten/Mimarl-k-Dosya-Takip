@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import FirebaseFirestore
 import FirebaseFunctions
+import FirebaseStorage
 
 /// Ofisin projelerini, hizmet türlerini ve kişilerini Firestore'dan anlık
 /// dinler. Web panelinde yapılan değişiklikler burada hemen görünür.
@@ -170,6 +171,60 @@ final class OfficeStore {
         } catch {
             throw Self.readable(error, fallback: "Not eklenemedi.")
         }
+    }
+
+    // MARK: - Evrak yükleme (Storage + Cloud Function)
+
+    /// Evrak dosyası en fazla 25 MB (Storage kuralıyla aynı sınır).
+    static let maxDocumentBytes = 25 * 1024 * 1024
+
+    /// Dosyayı ofisin ortak alanına yükler ve projeye evrak olarak ekler:
+    /// offices/{officeId}/projects/{projectId}/documents/{benzersiz-ad}
+    func uploadDocument(
+        projectId: String,
+        name: String,
+        data: Data,
+        fileExtension: String,
+        contentType: String
+    ) async throws {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        guard data.count < Self.maxDocumentBytes else {
+            throw SignInError("Dosya 25 MB'tan büyük olamaz.")
+        }
+        let fileName = "\(UUID().uuidString.lowercased())-\(Self.slug(name)).\(fileExtension.lowercased())"
+        let path = "offices/\(officeId)/projects/\(projectId)/documents/\(fileName)"
+        let reference = Storage.storage().reference(withPath: path)
+        let metadata = StorageMetadata()
+        metadata.contentType = contentType
+
+        do {
+            _ = try await reference.putDataAsync(data, metadata: metadata)
+        } catch {
+            throw SignInError("Dosya yüklenemedi: \(error.localizedDescription)")
+        }
+
+        do {
+            _ = try await functions.httpsCallable("addProjectDocument").call([
+                "officeId": officeId,
+                "projectId": projectId,
+                "storagePath": path,
+                "name": name,
+            ])
+        } catch {
+            // Kayıt oluşturulamadıysa yetim dosya bırakma.
+            try? await reference.delete()
+            throw Self.readable(error, fallback: "Evrak projeye eklenemedi.")
+        }
+    }
+
+    /// Dosya adı için güvenli kısa ad: "Ruhsat Başvurusu" → "ruhsat-basvurusu"
+    private static func slug(_ text: String) -> String {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "tr_TR"))
+            .replacingOccurrences(of: "ı", with: "i")
+            .lowercased()
+        let parts = folded.split { !$0.isLetter && !$0.isNumber }
+        let joined = parts.joined(separator: "-")
+        return joined.isEmpty ? "evrak" : String(joined.prefix(60))
     }
 
     /// Sunucunun Türkçe hata mesajını kullanıcıya iletir.
