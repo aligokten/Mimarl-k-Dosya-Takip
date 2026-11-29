@@ -8,8 +8,8 @@ kurallarını kullanır.
 
 - Xcode 26 veya üstü
 - XcodeGen (`brew install xcodegen`)
-- `Ruhsat360/Resources/GoogleService-Info.plist`
-  (Firebase konsolu → Proje ayarları → Apple uygulaması `com.ruhsat360.app`)
+- `Ruhsat360/Resources/GoogleService-Info.plist` (depoda; Firebase konsolundaki Apple uygulaması
+  `com.ruhsat360.app`)
 
 ## Projeyi oluşturma ve çalıştırma
 
