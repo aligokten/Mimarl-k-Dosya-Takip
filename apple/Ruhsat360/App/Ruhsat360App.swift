@@ -13,6 +13,7 @@ struct Ruhsat360App: App {
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark.rawValue
 
     init() {
+        RuhsatAppCheckFactory.install()
         FirebaseApp.configure()
         if let clientID = FirebaseApp.app()?.options.clientID {
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)

@@ -1,4 +1,6 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
+import { LIVE_APP_CHECK_SITE_KEY } from "./firebase-config";
 import {
   getAuth,
   connectAuthEmulator,
@@ -80,6 +82,25 @@ appleProvider.addScope("email");
 appleProvider.addScope("name");
 appleProvider.setCustomParameters({ locale: "tr_TR" });
 
+// App Check: Firebase'e yalnızca bu panelden gelen istekleri kanıtlar
+// (reCAPTCHA Enterprise, görünmez). Anahtar tanımlı değilse atlanır.
+// Yerel geliştirmede konsola yazılan hata ayıklama belirteci Firebase
+// konsolunda App Check → Hata ayıklama belirteçleri'ne eklenmelidir.
+function startAppCheck(firebaseApp: FirebaseApp, projectId: string, emulator: boolean) {
+  if (emulator || projectId !== "artful-guru-474421-f9" || !LIVE_APP_CHECK_SITE_KEY) return;
+  if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+    (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+  }
+  try {
+    initializeAppCheck(firebaseApp, {
+      provider: new ReCaptchaEnterpriseProvider(LIVE_APP_CHECK_SITE_KEY),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (err) {
+    console.warn("App Check başlatılamadı", err);
+  }
+}
+
 function ensureApp(): FirebaseApp {
   if (app) return app;
   const emulator = useEmulator();
@@ -95,6 +116,7 @@ function ensureApp(): FirebaseApp {
     throw new Error("Firebase yapılandırması bulunamadı.");
   }
   app = initializeApp(config);
+  startAppCheck(app, config.projectId, emulator);
   authInstance = getAuth(app);
   // ignoreUndefinedProperties: iç içe (ör. documents[].url) undefined alanlar
   // Firestore yazımını reddetmesin; tanımsız alanlar sessizce atlanır.
