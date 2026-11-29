@@ -96,10 +96,10 @@ final class SessionStore {
             self.office = office
             self.member = Member(uid: user.uid, data: memberData)
             if office.isActive {
-                officeData.start(officeId: officeId)
+                self.officeData.start(officeId: officeId)
                 phase = .ready
             } else {
-                officeData.stop()
+                self.officeData.stop()
                 phase = .inactive(officeName: office.name)
             }
         } catch {
