@@ -51,11 +51,16 @@ Uygulamanın çalışması için ücretsiz bir Firebase projesi bağlamanız ger
    method** sekmesi → **Google**'ı etkinleştirin ve kaydedin.
 3. **Build → Firestore Database → Create database** → konum seçin →
    **production mode** ile başlatın.
-4. Firestore güvenlik kurallarını yükleyin: **Firestore → Rules** sekmesine
-   gidip bu depodaki [`webapp/firestore.rules`](webapp/firestore.rules)
-   dosyasının içeriğini yapıştırın → **Publish**. (Bu kurallar; yalnızca
-   ofis üyelerinin veriye erişmesini, bildirimlerin yalnızca sahibi
-   tarafından okunmasını ve ofis sahibinin değiştirilememesini sağlar.)
+4. Firestore güvenlik kurallarını yükleyin: önce kuralları test edin
+   (`cd rules-test && npm install && npm test`, ayrıntılar
+   [`rules-test/README.md`](rules-test/README.md)), testlerin tamamı
+   geçtiyse **Firestore → Rules** sekmesine depo kökündeki
+   [`firestore.rules`](firestore.rules) dosyasının içeriğini yapıştırıp
+   **Publish** deyin. (`webapp/firestore.rules` bu dosyanın birebir
+   kopyasıdır.) Kurallar; ofis verilerine yalnızca o ofisin aktif
+   üyelerinin erişmesini, rol ve paket/abonelik alanlarının yalnızca
+   yetkili kişilerce değiştirilmesini, bildirimlerin yalnızca sahibince
+   okunmasını ve takip linklerinin yalnızca token ile açılabilmesini sağlar.
 5. **Build → Storage → Get started** ile Cloud Storage'ı etkinleştirin, sonra
    **Storage → Rules** sekmesine bu depodaki [`webapp/storage.rules`](webapp/storage.rules)
    içeriğini yapıştırıp **Publish** deyin. (Mevzuat PDF'leri ve sohbet
