@@ -780,6 +780,12 @@ async function startForMember(fbUser: FbUser, requestedOfficeId?: string) {
 }
 
 
+// E-posta/şifreyle ilk girişte hesap oluşturulduğu anda oturum dinleyicisi
+// tetiklenir; üyelik ise ardından Cloud Function'da (acceptPasswordInvite)
+// oluşturulur. Dinleyici bu kapı açılana kadar bekler; aksi halde üyelik
+// oluşmadan "ofis yok" sonucuna varıp yanlış ekranı gösterir.
+let inviteAcceptanceGate: Promise<void> | null = null;
+
 export function initAuth() {
   onAuthStateChanged(auth(), async (fbUser) => {
     if (!fbUser) {
@@ -810,6 +816,12 @@ export function initAuth() {
         todos: [],
       });
       return;
+    }
+
+    if (inviteAcceptanceGate) {
+      await inviteAcceptanceGate;
+      // Davet reddedildiyse hesap silinmiş ve oturum kapanmış olabilir.
+      if (auth().currentUser?.uid !== fbUser.uid) return;
     }
 
     try {
@@ -1276,10 +1288,18 @@ export async function signInWithEmail(
     // Hesap yok (ilk giriş) ya da şifre yanlış — ayırt etmek için hesabı
     // oluşturmayı deneriz.
   }
+  let releaseGate: () => void = () => {};
+  inviteAcceptanceGate = new Promise<void>((resolve) => {
+    releaseGate = () => {
+      inviteAcceptanceGate = null;
+      resolve();
+    };
+  });
   let cred;
   try {
     cred = await createUserWithEmailAndPassword(auth(), email, password);
   } catch (err) {
+    releaseGate();
     const code = (err as { code?: string })?.code ?? "";
     if (code === "auth/email-already-in-use") {
       return { ok: false, message: "E-posta veya şifre hatalı." };
@@ -1307,20 +1327,15 @@ export async function signInWithEmail(
       { password: string },
       { officeId: string; role: MemberRole }
     >(functions(), "acceptPasswordInvite");
-    const { data } = await accept({ password });
-    const officeId = data.officeId;
-
-    const meSnap = await getDoc(
-      doc(db(), "offices", officeId, "members", cred.user.uid)
-    );
-    const me = meSnap.data() as Member;
-
-    set({ me, platformOfficePreview: false });
-    startForMember(cred.user, officeId);
+    await accept({ password });
+    // Üyelik ve ofis dizini oluştu: bekleyen oturum dinleyicisi devam eder,
+    // ofisi ve üyelik kaydını yükleyip veri aboneliklerini başlatır.
+    releaseGate();
 
     return { ok: true, message: "" };
   } catch (err) {
     await deleteUser(cred.user).catch(() => {});
+    releaseGate();
     const code = (err as { code?: string })?.code ?? "";
     const serverMessage = (err as { message?: string })?.message ?? "";
     if (
