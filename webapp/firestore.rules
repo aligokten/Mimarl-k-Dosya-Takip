@@ -85,16 +85,18 @@ service cloud.firestore {
         ) + duration.value(1, 'd');
     }
 
+    // Alan yoksa hata vermemesi için .get() ile okunur (functions/storage ile aynı).
     function isOfficeActive(officeId) {
-      return exists(/databases/$(database)/documents/offices/$(officeId)) &&
-        !trialExpired(get(/databases/$(database)/documents/offices/$(officeId)).data) &&
+      let path = /databases/$(database)/documents/offices/$(officeId);
+      return exists(path) && officeDataActive(get(path).data);
+    }
+
+    function officeDataActive(office) {
+      return !trialExpired(office) &&
         (
-          get(/databases/$(database)/documents/offices/$(officeId)).data.accessStatus == null ||
-          get(/databases/$(database)/documents/offices/$(officeId)).data.accessStatus == "" ||
-          get(/databases/$(database)/documents/offices/$(officeId)).data.accessStatus == "ACTIVE" ||
-          get(/databases/$(database)/documents/offices/$(officeId)).data.accessStatus == "TRIAL" ||
-          get(/databases/$(database)/documents/offices/$(officeId)).data.subscriptionStatus == "ACTIVE" ||
-          get(/databases/$(database)/documents/offices/$(officeId)).data.subscriptionStatus == "TRIAL"
+          office.get('accessStatus', null) == null ||
+          office.get('accessStatus', '') in ['', 'ACTIVE', 'TRIAL'] ||
+          office.get('subscriptionStatus', '') in ['ACTIVE', 'TRIAL']
         );
     }
 
