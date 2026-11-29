@@ -111,6 +111,22 @@ test("davetteki rol (ADMIN) korunur, istemci rol seçemez", async () => {
   assert.equal((await adminGet(`offices/o1/members/${uid}`)).role, "ADMIN");
 });
 
+test("daha önce başka ofis kaydı olan kullanıcı da katılabilir (dizin güncellenir)", async () => {
+  const { uid, call } = await signUpAndAccept("yeni@x.com", "Gecici123");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `userOfficeIndex/${uid}`), {
+      uid, email: "yeni@x.com", primaryOfficeId: "eski", officeIds: ["eski"],
+      offices: { eski: { officeId: "eski", role: "STAFF", status: "ACTIVE" } },
+    });
+  });
+  await call();
+  const index = await adminGet(`userOfficeIndex/${uid}`);
+  assert.equal(index.primaryOfficeId, "o1");
+  assert.deepEqual([...index.officeIds].sort(), ["eski", "o1"]);
+  assert.equal(index.offices.o1.role, "STAFF");
+  assert.equal(index.offices.eski.officeId, "eski");
+});
+
 test("yanlış geçici şifre reddedilir ve deneme sayılır", async () => {
   const { uid, call } = await signUpAndAccept("yeni@x.com", "Tahmin999");
   await expectCode(call(), "permission-denied");

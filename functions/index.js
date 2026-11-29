@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
+const { FieldValue } = require("firebase-admin/firestore");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -714,7 +715,7 @@ exports.acceptPasswordInvite = onCall(
 
       if (!tempPassword || !sameSecret(tempPassword, password)) {
         tx.update(indexRef, {
-          failedAttempts: admin.firestore.FieldValue.increment(1),
+          failedAttempts: FieldValue.increment(1),
           lastFailedAt: new Date().toISOString(),
         });
         return { error: "wrong-password" };
@@ -754,7 +755,7 @@ exports.acceptPasswordInvite = onCall(
           userIndexRef,
           {
             primaryOfficeId: officeId,
-            officeIds: admin.firestore.FieldValue.arrayUnion(officeId),
+            officeIds: FieldValue.arrayUnion(officeId),
             offices: { [officeId]: { officeId, role, status: "ACTIVE" } },
             updatedAt: nowIso,
           },
