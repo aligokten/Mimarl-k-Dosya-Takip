@@ -1,0 +1,98 @@
+# Ruhsat360 — iPhone, iPad ve Mac uygulaması (tek hedef, SwiftUI).
+# Xcode projesi bu dosyadan üretilir:  cd apple && xcodegen generate
+name: Ruhsat360
+
+options:
+  bundleIdPrefix: com.ruhsat360
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+  developmentLanguage: tr
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    # Developer Program onaylanınca Team ID buraya yazılacak.
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: "13.0.0"
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: "10.0.0"
+
+targets:
+  Ruhsat360:
+    type: application
+    platform: auto
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Ruhsat360
+        excludes:
+          - "**/*.entitlements"
+    dependencies:
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: Firebase
+        product: FirebaseFunctions
+      - package: GoogleSignIn
+        product: GoogleSignIn
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ruhsat360.app
+        PRODUCT_NAME: Ruhsat360
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        # Google girişi URL şemasını derleme sonunda Info.plist'e yazan
+        # betik GoogleService-Info.plist'i okuyabilsin.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Ruhsat360/Ruhsat360-macOS.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+    info:
+      path: Ruhsat360/Info.plist
+      properties:
+        CFBundleDisplayName: Ruhsat360
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.business
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    postBuildScripts:
+      - name: Google girişi URL şeması
+        script: |
+          set -euo pipefail
+          GSI="${SRCROOT}/Ruhsat360/Resources/GoogleService-Info.plist"
+          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          if [ ! -f "$GSI" ]; then
+            echo "error: GoogleService-Info.plist bulunamadı: $GSI (Firebase konsolundan indirip bu konuma koyun)"
+            exit 1
+          fi
+          RCID=$(/usr/libexec/PlistBuddy -c "Print :REVERSED_CLIENT_ID" "$GSI")
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy \
+            -c "Add :CFBundleURLTypes array" \
+            -c "Add :CFBundleURLTypes:0 dict" \
+            -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" \
+            -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ${RCID}" \
+            "$PLIST"
+        basedOnDependencyAnalysis: false
