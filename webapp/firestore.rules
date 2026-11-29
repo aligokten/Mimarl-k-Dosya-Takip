@@ -6,6 +6,17 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // E-posta adresinin sahipliği doğrulanmış giriş (Google, doğrulanmış
+    // e-posta). Davetler e-postaya bağlı olduğundan, davetle ilgili tüm
+    // e-posta eşleşmeleri bunu şart koşar. E-posta/şifre ile ilk kez giren
+    // çalışanların daveti Cloud Function'da (acceptPasswordInvite) geçici
+    // şifreyle doğrulanır.
+    function verifiedEmail() {
+      return signedIn() &&
+        request.auth.token.email != null &&
+        request.auth.token.email_verified == true;
+    }
+
     function isLegacyMember() {
       return signedIn() &&
         exists(/databases/$(database)/documents/members/$(request.auth.uid));
@@ -23,7 +34,7 @@ service cloud.firestore {
     }
 
     function hasLegacyInvite() {
-      return signedIn() &&
+      return verifiedEmail() &&
         exists(/databases/$(database)/documents/invites/$(request.auth.token.email));
     }
 
@@ -45,8 +56,7 @@ service cloud.firestore {
     }
 
     function hasOfficeCreateInvite() {
-      return signedIn() &&
-        request.auth.token.email != null &&
+      return verifiedEmail() &&
         exists(officeInvitePath()) &&
         (
           get(officeInvitePath()).data.status == "PENDING" ||
@@ -106,8 +116,7 @@ service cloud.firestore {
     }
 
     function hasEmployeeInviteForOffice(officeId) {
-      return signedIn() &&
-        request.auth.token.email != null &&
+      return verifiedEmail() &&
         (
           (
             exists(employeeInvitePathForEmail(request.auth.token.email)) &&
@@ -173,10 +182,10 @@ service cloud.firestore {
 
     match /invites/{email} {
       allow read: if isLegacyAdmin() ||
-        (signedIn() && request.auth.token.email == email);
+        (verifiedEmail() && request.auth.token.email == email);
       allow create, update: if isLegacyAdmin();
       allow delete: if isLegacyAdmin() ||
-        (signedIn() && request.auth.token.email == email);
+        (verifiedEmail() && request.auth.token.email == email);
     }
 
     match /contacts/{id} {
@@ -233,23 +242,15 @@ service cloud.firestore {
     }
 
     match /employeeInvites/{email} {
-      allow get: if signedIn() &&
-        request.auth.token.email == email;
+      allow get: if isPlatformAdmin() ||
+        (verifiedEmail() && request.auth.token.email == email);
       allow list: if isPlatformAdmin();
+      // Davet yalnızca ofis yöneticisince oluşturulur.
       allow create, update: if isPlatformAdmin() ||
-        (
-          signedIn() &&
-          hasOfficeAccess(request.resource.data.officeId)
-        );
+        isOfficeAdmin(request.resource.data.officeId);
       allow delete: if isPlatformAdmin() ||
-        (
-          signedIn() &&
-          request.auth.token.email == email
-        ) ||
-        (
-          signedIn() &&
-          hasOfficeAccess(resource.data.officeId)
-        );
+        (verifiedEmail() && request.auth.token.email == email) ||
+        isOfficeAdmin(resource.data.officeId);
     }
 
     match /platformAdmins/{uid} {
@@ -260,7 +261,7 @@ service cloud.firestore {
 
     match /platformInvites/{email} {
       allow get: if isPlatformAdmin() ||
-        (signedIn() && request.auth.token.email == email);
+        (verifiedEmail() && request.auth.token.email == email);
       allow list: if isPlatformAdmin();
       allow create, update, delete: if isPlatformAdmin();
     }
@@ -301,8 +302,7 @@ service cloud.firestore {
             request.auth.uid == uid
           ) ||
           (
-            signedIn() &&
-            request.auth.token.email != null &&
+            verifiedEmail() &&
             resource.data.email == request.auth.token.email
           );
 
@@ -344,11 +344,18 @@ service cloud.firestore {
         allow read: if hasOfficeAccess(officeId) ||
           isPlatformAdmin() ||
           (
-            signedIn() &&
+            verifiedEmail() &&
             request.auth.token.email == email
           );
-        allow create, update, delete: if hasOfficeAccess(officeId) ||
-          isPlatformAdmin();
+        // Davet yalnızca ofis yöneticisince oluşturulur/değiştirilir;
+        // davetli (doğrulanmış e-postayla) kendi davetini kabul ederken siler.
+        allow create, update: if isOfficeAdmin(officeId) || isPlatformAdmin();
+        allow delete: if isOfficeAdmin(officeId) ||
+          isPlatformAdmin() ||
+          (
+            verifiedEmail() &&
+            request.auth.token.email == email
+          );
       }
 
       match /mevzuat/{id} {

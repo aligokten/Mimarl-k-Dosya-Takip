@@ -49,3 +49,7 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# Firebase Functions emülatör sırları
+functions/.secret.local
+functions/node_modules/
