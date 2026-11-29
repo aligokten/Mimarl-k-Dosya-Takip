@@ -4,6 +4,11 @@ struct ProjectDetailView: View {
     @Environment(OfficeStore.self) private var store
     let project: Project
     @State private var feed = ActivityFeed()
+    /// İşlemi süren aşamalar (çift dokunmayı engellemek için).
+    @State private var pendingStages: Set<String> = []
+    @State private var newNote = ""
+    @State private var savingNote = false
+    @State private var errorMessage: String?
 
     var body: some View {
         List {
@@ -25,6 +30,46 @@ struct ProjectDetailView: View {
             }
         }
         .onDisappear { feed.stop() }
+        .alert(
+            "İşlem tamamlanamadı",
+            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+        ) {
+            Button("Tamam", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    // MARK: - İşlemler
+
+    private func toggle(_ stage: StageTemplate, in service: ProjectService) {
+        let key = "\(service.id)/\(stage.id)"
+        guard !pendingStages.contains(key) else { return }
+        let done = !service.completedStageIds.contains(stage.id)
+        pendingStages.insert(key)
+        Task {
+            do {
+                try await store.setStage(projectId: project.id, serviceId: service.id, stageId: stage.id, done: done)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            pendingStages.remove(key)
+        }
+    }
+
+    private func saveNote() {
+        let text = newNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !savingNote else { return }
+        savingNote = true
+        Task {
+            do {
+                try await store.addNote(projectId: project.id, text: text)
+                newNote = ""
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            savingNote = false
+        }
     }
 
     // MARK: - Bölümler
@@ -124,13 +169,26 @@ struct ProjectDetailView: View {
                     }
                     ForEach(type?.stages ?? []) { stage in
                         let done = service.completedStageIds.contains(stage.id)
-                        Label {
-                            Text(stage.name)
-                                .foregroundStyle(done ? .secondary : .primary)
-                        } icon: {
-                            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(done ? Color.green : Color.secondary)
+                        let pending = pendingStages.contains("\(service.id)/\(stage.id)")
+                        Button {
+                            toggle(stage, in: service)
+                        } label: {
+                            Label {
+                                Text(stage.name)
+                                    .foregroundStyle(done ? .secondary : .primary)
+                                    .strikethrough(done)
+                            } icon: {
+                                if pending {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(done ? Color.green : Color.secondary)
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .disabled(pending)
+                        .accessibilityHint(done ? "Aşamayı geri al" : "Aşamayı tamamlandı işaretle")
                     }
                 } header: {
                     Text(type?.name ?? "Hizmet")
@@ -172,22 +230,36 @@ struct ProjectDetailView: View {
         }
     }
 
-    @ViewBuilder
     private var notesSection: some View {
-        if project.notes != nil || !project.noteList.isEmpty {
-            Section("Notlar") {
-                if let notes = project.notes {
-                    Text(notes)
-                }
-                ForEach(project.noteList) { note in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(note.text)
-                        Text([note.authorName, DateText.dayTime(note.createdAt) ?? ""]
-                            .filter { !$0.isEmpty }
-                            .joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        Section("Notlar") {
+            HStack(alignment: .bottom) {
+                TextField("Yeni not…", text: $newNote, axis: .vertical)
+                    .lineLimit(1...4)
+                Button {
+                    saveNote()
+                } label: {
+                    if savingNote {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Brand.orange)
+                .disabled(savingNote || newNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Notu ekle")
+            }
+            if let notes = project.notes {
+                Text(notes)
+            }
+            ForEach(project.noteList) { note in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(note.text)
+                    Text([note.authorName, DateText.dayTime(note.createdAt) ?? ""]
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

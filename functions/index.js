@@ -811,3 +811,262 @@ exports.acceptPasswordInvite = onCall(
     }
   }
 );
+
+// ---------------------------------------------------------------------------
+// Proje yazma işlemleri (native uygulama)
+// ---------------------------------------------------------------------------
+// Aşama işaretleme ve not ekleme, web panelindeki patchProject ile aynı yan
+// etkileri sunucuda tek yerden üretir: proje güncellemesi, proje ve ofis
+// hareket kaydı, atanmış üyelere bildirim ve (açıksa) müşteri takip kopyası.
+
+const PROJECT_REGION = { region: "europe-west1", maxInstances: 20 };
+
+// Firestore kurallarındaki hasOfficeAccess ile aynı kontrol.
+async function requireOfficeMember(request, officeId) {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+  }
+  if (!officeId || typeof officeId !== "string") {
+    throw new HttpsError("invalid-argument", "Ofis bilgisi eksik.");
+  }
+  const uid = request.auth.uid;
+  const officeRef = db.collection("offices").doc(officeId);
+  const [officeSnap, memberSnap, indexSnap] = await Promise.all([
+    officeRef.get(),
+    officeRef.collection("members").doc(uid).get(),
+    db.collection("userOfficeIndex").doc(uid).get(),
+  ]);
+  if (!officeSnap.exists || !memberSnap.exists) {
+    throw new HttpsError("permission-denied", "Bu ofise erişiminiz yok.");
+  }
+  if (indexSnap.exists && (indexSnap.data() || {}).primaryOfficeId !== officeId) {
+    throw new HttpsError("permission-denied", "Bu ofise erişiminiz yok.");
+  }
+  const office = officeSnap.data() || {};
+  if (!isOfficeActiveData(office)) {
+    throw new HttpsError("failed-precondition", "Ofisin erişimi aktif değil.");
+  }
+  const member = memberSnap.data() || {};
+  const name =
+    cleanText(member.displayName, 120) ||
+    cleanText(request.auth.token.name, 120) ||
+    cleanEmail(request.auth.token.email) ||
+    "Bilinmeyen";
+  return { uid, name, office, officeRef };
+}
+
+// Web: buildPublicShare ile aynı içerik (yalnızca güvenli/özet alanlar).
+function buildPublicShareData(project, serviceTypes, officeId, officeName, token) {
+  let total = 0;
+  let done = 0;
+  const services = (project.services || []).map((s) => {
+    const st = serviceTypes[s.serviceTypeId];
+    const stages = (st && st.stages) || [];
+    const completed = new Set(s.completedStageIds || []);
+    if (stages.length > 0) {
+      total += stages.length;
+      done += stages.filter((x) => completed.has(x.id)).length;
+    } else {
+      total += 1;
+      if (s.status === "TAMAMLANDI") done += 1;
+    }
+    return {
+      serviceName: (st && st.name) || "Hizmet",
+      status: s.status,
+      ...(s.targetDate ? { targetDate: s.targetDate } : {}),
+      stages: stages.map((x) => ({ name: x.name, done: completed.has(x.id) })),
+    };
+  });
+  const percent =
+    total > 0
+      ? Math.round((done / total) * 100)
+      : project.status === "TAMAMLANDI"
+        ? 100
+        : 0;
+  const share = {
+    token,
+    officeId,
+    projectId: project.id,
+    officeName: officeName || "Ruhsat360 Ofisi",
+    projectName: project.name,
+    status: project.status,
+    province: project.province,
+    district: project.district,
+    neighborhood: project.neighborhood,
+    ada: project.ada,
+    parsel: project.parsel,
+    percent,
+    services,
+    updatedAt: new Date().toISOString(),
+  };
+  Object.keys(share).forEach((k) => share[k] === undefined && delete share[k]);
+  return share;
+}
+
+// Güncellemeden sonraki ortak işler: hareket kaydı, bildirim, takip kopyası.
+async function afterProjectChange({ officeRef, officeId, office, who, project, type, text }) {
+  const at = new Date().toISOString();
+  const payload = {
+    projectId: project.id,
+    type,
+    text,
+    byUid: who.uid,
+    byName: who.name,
+    at,
+  };
+  if (project.name) payload.projectName = project.name;
+
+  const batch = db.batch();
+  batch.set(officeRef.collection("projects").doc(project.id).collection("activities").doc(), {
+    ...payload,
+    ts: FieldValue.serverTimestamp(),
+  });
+  batch.set(officeRef.collection("activity").doc(), {
+    ...payload,
+    ts: FieldValue.serverTimestamp(),
+  });
+
+  const targets = new Set(project.memberIds || []);
+  targets.delete(who.uid);
+  for (const forUid of targets) {
+    batch.set(officeRef.collection("notifications").doc(), {
+      forUid,
+      projectId: project.id,
+      projectName: project.name,
+      text,
+      byName: who.name,
+      read: false,
+      at,
+    });
+  }
+  await batch.commit();
+
+  if (project.shareEnabled && project.shareToken) {
+    try {
+      const typesSnap = await officeRef.collection("serviceTypes").get();
+      const serviceTypes = {};
+      typesSnap.forEach((d) => {
+        serviceTypes[d.id] = d.data();
+      });
+      await db
+        .collection("publicShares")
+        .doc(project.shareToken)
+        .set(buildPublicShareData(project, serviceTypes, officeId, office.name, project.shareToken));
+    } catch (err) {
+      console.error("Takip kopyası güncellenemedi:", officeId, project.id, err);
+    }
+  }
+}
+
+exports.setProjectStage = onCall(PROJECT_REGION, async (request) => {
+  const data = request.data || {};
+  const officeId = cleanText(data.officeId, 200);
+  const projectId = cleanText(data.projectId, 200);
+  const serviceId = cleanText(data.serviceId, 200);
+  const stageId = cleanText(data.stageId, 200);
+  const done = data.done === true;
+
+  if (!projectId || !serviceId || !stageId) {
+    throw new HttpsError("invalid-argument", "Proje, hizmet ve aşama bilgisi gerekli.");
+  }
+
+  const { uid, name, office, officeRef } = await requireOfficeMember(request, officeId);
+  const who = { uid, name };
+  const projectRef = officeRef.collection("projects").doc(projectId);
+
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(projectRef);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Proje bulunamadı.");
+    }
+    const project = { id: snap.id, ...snap.data() };
+    const services = Array.isArray(project.services) ? project.services : [];
+    const index = services.findIndex((s) => s && s.id === serviceId);
+    if (index < 0) {
+      throw new HttpsError("not-found", "Hizmet bulunamadı.");
+    }
+    const service = services[index];
+    const typeSnap = await tx.get(officeRef.collection("serviceTypes").doc(service.serviceTypeId || "-"));
+    const serviceType = typeSnap.exists ? typeSnap.data() : null;
+    const stage = ((serviceType && serviceType.stages) || []).find((s) => s.id === stageId);
+    if (!stage) {
+      throw new HttpsError("not-found", "Aşama bulunamadı.");
+    }
+
+    const current = Array.isArray(service.completedStageIds) ? service.completedStageIds : [];
+    const already = current.includes(stageId);
+    if (already === done) {
+      return { changed: false, project };
+    }
+    const completedStageIds = done ? [...current, stageId] : current.filter((id) => id !== stageId);
+    const nextServices = services.slice();
+    nextServices[index] = { ...service, completedStageIds };
+    const updatedAt = new Date().toISOString();
+    tx.update(projectRef, { services: nextServices, updatedAt });
+
+    return {
+      changed: true,
+      project: { ...project, services: nextServices, updatedAt },
+      text: `${(serviceType && serviceType.name) || "Hizmet"} · "${stage.name}" ${done ? "tamamlandı" : "geri alındı"}`,
+    };
+  });
+
+  if (result.changed) {
+    await afterProjectChange({
+      officeRef,
+      officeId,
+      office,
+      who,
+      project: result.project,
+      type: done ? "ASAMA_TAMAMLANDI" : "ASAMA_GERI_ALINDI",
+      text: result.text,
+    });
+  }
+  return { changed: result.changed };
+});
+
+exports.addProjectNote = onCall(PROJECT_REGION, async (request) => {
+  const data = request.data || {};
+  const officeId = cleanText(data.officeId, 200);
+  const projectId = cleanText(data.projectId, 200);
+  const text = String(data.text || "").trim().slice(0, 5000);
+
+  if (!projectId || !text) {
+    throw new HttpsError("invalid-argument", "Proje ve not metni gerekli.");
+  }
+
+  const { uid, name, office, officeRef } = await requireOfficeMember(request, officeId);
+  const who = { uid, name };
+  const projectRef = officeRef.collection("projects").doc(projectId);
+
+  const note = {
+    id: crypto.randomUUID(),
+    text,
+    authorUid: uid,
+    authorName: name,
+    createdAt: new Date().toISOString(),
+  };
+
+  const project = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(projectRef);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Proje bulunamadı.");
+    }
+    const current = snap.data() || {};
+    const noteList = [...(Array.isArray(current.noteList) ? current.noteList : []), note];
+    const updatedAt = note.createdAt;
+    tx.update(projectRef, { noteList, updatedAt });
+    return { id: snap.id, ...current, noteList, updatedAt };
+  });
+
+  await afterProjectChange({
+    officeRef,
+    officeId,
+    office,
+    who,
+    project,
+    type: "NOT_EKLENDI",
+    text: "Projeye not eklendi",
+  });
+  return { noteId: note.id };
+});
