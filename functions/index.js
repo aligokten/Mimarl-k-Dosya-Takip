@@ -1640,3 +1640,186 @@ exports.createOfficeFromInvite = onCall(
     }
   }
 );
+
+// ---------------------------------------------------------------------------
+// App Store incelemesi için demo ofis (yalnızca platform yöneticisi)
+// ---------------------------------------------------------------------------
+// Gerçek müşteri verisi içermeyen, kurgusal kayıtlarla dolu bir ofis ve
+// inceleme ekibinin gireceği e-posta/şifre hesabı hazırlar. Her çağrıda ofis
+// verisi baştan kurulur ve şifre yenilenir (şifre yalnızca yanıtta döner).
+
+const DEMO_OFFICE_ID = "office-appstore-demo";
+const DEMO_EMAIL = "appreview@ruhsat360.com";
+
+function demoPassword() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const bytes = crypto.randomBytes(14);
+  return "R360-" + Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+exports.prepareAppReviewDemo = onCall(
+  { region: "europe-west1", maxInstances: 1, timeoutSeconds: 120 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    const adminSnap = await db.collection("platformAdmins").doc(request.auth.uid).get();
+    if (!adminSnap.exists || adminSnap.get("active") !== true) {
+      throw new HttpsError("permission-denied", "Yalnızca platform yöneticisi.");
+    }
+
+    const password = demoPassword();
+    let user;
+    try {
+      user = await admin.auth().getUserByEmail(DEMO_EMAIL);
+      await admin.auth().updateUser(user.uid, { password, disabled: false, displayName: "App Review" });
+    } catch (err) {
+      if (!err || err.code !== "auth/user-not-found") throw err;
+      user = await admin.auth().createUser({
+        email: DEMO_EMAIL,
+        password,
+        displayName: "App Review",
+        emailVerified: true,
+      });
+    }
+    const uid = user.uid;
+
+    const officeRef = db.collection("offices").doc(DEMO_OFFICE_ID);
+    await db.recursiveDelete(officeRef);
+    await deleteQueryInBatches(db.collection("publicShares").where("officeId", "==", DEMO_OFFICE_ID));
+    try {
+      await admin.storage().bucket().deleteFiles({ prefix: `offices/${DEMO_OFFICE_ID}/` });
+    } catch (err) {
+      console.warn("Demo dosyaları silinemedi", err && err.message);
+    }
+
+    const now = new Date();
+    const iso = now.toISOString();
+    const day = (offset) => new Date(now.getTime() + offset * 86400000).toISOString().slice(0, 10);
+    const id = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+
+    const batch = db.batch();
+    batch.set(officeRef, {
+      officeId: DEMO_OFFICE_ID,
+      name: "Örnek Mimarlık (Demo)",
+      slug: "ornek-mimarlik-demo",
+      ownerUid: "appstore-demo-owner",
+      ownerEmail: "demo-owner@ruhsat360.com",
+      status: "ACTIVE",
+      plan: "PRO",
+      accessStatus: "ACTIVE",
+      subscriptionStatus: "ACTIVE",
+      maxMembers: 10,
+      customerType: "DEMO",
+      onboardingHidden: true,
+      createdAt: iso,
+      updatedAt: iso,
+    });
+    batch.set(officeRef.collection("members").doc("appstore-demo-owner"), {
+      uid: "appstore-demo-owner",
+      email: "demo-owner@ruhsat360.com",
+      displayName: "Deniz Yılmaz",
+      role: "ADMIN",
+      createdAt: iso,
+    });
+    batch.set(officeRef.collection("members").doc(uid), {
+      uid,
+      email: DEMO_EMAIL,
+      displayName: "App Review",
+      role: "STAFF",
+      title: "Mimar",
+      createdAt: iso,
+    });
+    batch.set(db.collection("userOfficeIndex").doc(uid), {
+      uid,
+      email: DEMO_EMAIL,
+      primaryOfficeId: DEMO_OFFICE_ID,
+      officeIds: [DEMO_OFFICE_ID],
+      offices: { [DEMO_OFFICE_ID]: { officeId: DEMO_OFFICE_ID, role: "STAFF", status: "ACTIVE" } },
+      createdAt: iso,
+      updatedAt: iso,
+    });
+
+    // Hizmet türleri
+    const types = DEFAULT_SERVICES.map((service, order) => ({
+      id: id(),
+      name: service.name,
+      order,
+      stages: service.stages.map((name) => ({ id: id(), name })),
+    }));
+    types.forEach((t) => batch.set(officeRef.collection("serviceTypes").doc(t.id), {
+      name: t.name, order: t.order, stages: t.stages,
+    }));
+    const [mimari, akustik, ruhsat, iskan] = types;
+
+    // Kurgusal kişiler (gerçek kişilerle ilgisi yoktur)
+    const contacts = [
+      { key: "c1", name: "Ayşe Demir", roles: ["MUSTERI"], phone: "+90 555 000 00 01", email: "ayse.demir@example.com" },
+      { key: "c2", name: "Mehmet Kaya", roles: ["ARSA_SAHIBI"], phone: "+90 555 000 00 02" },
+      { key: "c3", name: "Ege Yapı Ltd. Şti.", roles: ["MUTEAHHIT"], phone: "+90 252 000 00 03", email: "info@example.com" },
+      { key: "c4", name: "Zeynep Arslan", roles: ["MUSTERI", "ARSA_SAHIBI"], phone: "+90 555 000 00 04" },
+    ];
+    const contactIds = {};
+    contacts.forEach((c) => {
+      contactIds[c.key] = id();
+      const { key, ...data } = c;
+      batch.set(officeRef.collection("contacts").doc(contactIds[key]), { ...data, createdAt: iso });
+    });
+
+    const completed = (type, n) => type.stages.slice(0, n).map((s) => s.id);
+    const projects = [
+      {
+        name: "Bodrum Villa Projesi",
+        clientId: contactIds.c1, landOwnerId: contactIds.c2, contractorId: contactIds.c3,
+        province: "Muğla", district: "Bodrum", neighborhood: "Yalıkavak", ada: "101", parsel: "5",
+        status: "DEVAM_EDIYOR", priority: "YUKSEK",
+        services: [
+          { id: id(), serviceTypeId: mimari.id, status: "DEVAM_EDIYOR", targetDate: day(21), completedStageIds: completed(mimari, 4) },
+          { id: id(), serviceTypeId: ruhsat.id, status: "DEVAM_EDIYOR", targetDate: day(45), completedStageIds: completed(ruhsat, 1) },
+        ],
+        noteList: [{ id: id(), text: "Belediye ile ön görüşme yapıldı.", authorUid: "appstore-demo-owner", authorName: "Deniz Yılmaz", createdAt: iso }],
+      },
+      {
+        name: "Milas Konut Tadilatı",
+        clientId: contactIds.c4, landOwnerId: contactIds.c4,
+        province: "Muğla", district: "Milas", neighborhood: "Hayıtlı", ada: "214", parsel: "12",
+        status: "DEVAM_EDIYOR", priority: "ORTA",
+        services: [
+          { id: id(), serviceTypeId: akustik.id, status: "DEVAM_EDIYOR", targetDate: day(7), completedStageIds: completed(akustik, 2) },
+        ],
+        noteList: [],
+      },
+      {
+        name: "Datça Butik Otel İskanı",
+        clientId: contactIds.c1, contractorId: contactIds.c3,
+        province: "Muğla", district: "Datça", ada: "58", parsel: "3",
+        status: "TAMAMLANDI", priority: "DUSUK",
+        services: [
+          { id: id(), serviceTypeId: iskan.id, status: "TAMAMLANDI", completedStageIds: completed(iskan, iskan.stages.length) },
+        ],
+        noteList: [],
+      },
+    ];
+    projects.forEach((p) => {
+      batch.set(officeRef.collection("projects").doc(id()), {
+        ...p,
+        documents: [],
+        memberIds: [uid],
+        shareEnabled: false,
+        createdAt: iso,
+        updatedAt: iso,
+      });
+    });
+
+    batch.set(officeRef.collection("notifications").doc(), {
+      forUid: uid,
+      text: "Bodrum Villa Projesi · \"Kesin Proje\" tamamlandı",
+      projectName: "Bodrum Villa Projesi",
+      byName: "Deniz Yılmaz",
+      byUid: "appstore-demo-owner",
+      read: false,
+      at: iso,
+    });
+
+    await batch.commit();
+    return { email: DEMO_EMAIL, password, officeId: DEMO_OFFICE_ID };
+  }
+);

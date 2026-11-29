@@ -7,7 +7,8 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-import { db } from "../firebase";
+import { db, functions } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 import { markPlatformMessageRead, now, useApp } from "../data";
 import { cardCls, inputCls, labelCls, primaryBtnCls } from "../ui";
 import type { PlatformMessage } from "../types";
@@ -721,6 +722,7 @@ export default function PlatformAdmin() {
 
   return (
     <div className="space-y-5">
+      <AppReviewDemoCard />
       <div className={`${cardCls} p-6`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -1777,6 +1779,53 @@ function InviteDetailModal({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// App Store incelemesi için kurgusal verili demo ofis ve giriş hesabı.
+function AppReviewDemoCard() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ email: string; password: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function prepare() {
+    if (!window.confirm("Demo ofis verisi baştan kurulacak ve şifre yenilenecek. Devam edilsin mi?")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const call = httpsCallable<Record<string, never>, { email: string; password: string }>(
+        functions(),
+        "prepareAppReviewDemo"
+      );
+      setResult((await call({})).data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`${cardCls} p-6`}>
+      <h2 className="text-sm font-bold text-slate-900 dark:text-white">App Store inceleme hesabı</h2>
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        Kurgusal kayıtlarla dolu "Örnek Mimarlık (Demo)" ofisini ve inceleme ekibinin gireceği
+        çalışan hesabını hazırlar. Her çalıştırmada veri sıfırlanır ve şifre yenilenir.
+      </p>
+      <button type="button" onClick={prepare} disabled={busy} className={`${primaryBtnCls} mt-3 disabled:opacity-60`}>
+        {busy ? "Hazırlanıyor..." : "Demo ofisi hazırla"}
+      </button>
+      {result && (
+        <div className="mt-3 rounded-2xl bg-white/60 p-3 text-sm dark:bg-white/[0.06]">
+          <div>E-posta: <code>{result.email}</code></div>
+          <div>Şifre: <code>{result.password}</code></div>
+          <div className="mt-1 text-xs text-slate-500">
+            Bu şifre bir daha gösterilmez; App Store Connect → App Review bilgilerine girin.
+          </div>
+        </div>
+      )}
+      {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
     </div>
   );
 }
