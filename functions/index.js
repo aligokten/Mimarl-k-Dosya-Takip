@@ -4,7 +4,6 @@ const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const { FieldValue } = require("firebase-admin/firestore");
-const { getStorage, getDownloadURL } = require("firebase-admin/storage");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -1073,43 +1072,47 @@ exports.addProjectNote = onCall(PROJECT_REGION, async (request) => {
 });
 
 // Proje evrakı: dosya istemciden Storage'a (offices/{o}/projects/{p}/documents/)
-// yüklenir; bu fonksiyon dosyanın gerçekten orada olduğunu doğrular ve evrak
-// kaydını web panelindeki gibi projeye ekler (hareket + bildirim).
+// yüklenir (Storage kuralları ofis üyeliğini, türü ve boyutu denetler); bu
+// fonksiyon evrak kaydını web panelindeki gibi projeye ekler (hareket +
+// bildirim). Kayıtta kalıcı indirme bağlantısı tutulmaz: dosya her açılışta
+// Storage kurallarıyla yeniden yetkilendirilir (storagePath üzerinden).
+const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+
 exports.addProjectDocument = onCall(PROJECT_REGION, async (request) => {
   const data = request.data || {};
   const officeId = cleanText(data.officeId, 200);
   const projectId = cleanText(data.projectId, 200);
   const storagePath = cleanText(data.storagePath, 500);
   const name = cleanText(data.name, 200);
+  const contentType = cleanText(data.contentType, 100).toLowerCase();
+  const size = Number(data.size) || 0;
   const projectServiceId = cleanText(data.projectServiceId, 200);
 
   if (!projectId || !storagePath || !name) {
     throw new HttpsError("invalid-argument", "Proje, dosya ve evrak adı gerekli.");
   }
   const prefix = `offices/${officeId}/projects/${projectId}/documents/`;
-  if (!storagePath.startsWith(prefix) || storagePath.includes("..") || storagePath.length <= prefix.length) {
+  const fileName = storagePath.slice(prefix.length);
+  if (!storagePath.startsWith(prefix) || !fileName || fileName.includes("/") || storagePath.includes("..")) {
     throw new HttpsError("invalid-argument", "Geçersiz dosya yolu.");
+  }
+  if (!(contentType === "application/pdf" || contentType.startsWith("image/"))) {
+    throw new HttpsError("invalid-argument", "Yalnızca PDF ve görsel evrak eklenebilir.");
+  }
+  if (size <= 0 || size >= MAX_DOCUMENT_BYTES) {
+    throw new HttpsError("invalid-argument", "Evrak boyutu 25 MB'tan küçük olmalı.");
   }
 
   const { uid, name: whoName, office, officeRef } = await requireOfficeMember(request, officeId);
   const who = { uid, name: whoName };
 
-  const file = getStorage().bucket().file(storagePath);
-  const [exists] = await file.exists();
-  if (!exists) {
-    throw new HttpsError("not-found", "Yüklenen dosya bulunamadı.");
-  }
-  const [metadata] = await file.getMetadata();
-  const url = await getDownloadURL(file);
-
   const document = {
     id: crypto.randomUUID(),
     name,
     kind: "DIJITAL",
-    url,
     storagePath,
-    contentType: metadata.contentType || "application/octet-stream",
-    size: Number(metadata.size) || 0,
+    contentType,
+    size,
     createdAt: new Date().toISOString(),
   };
   if (projectServiceId) document.projectServiceId = projectServiceId;

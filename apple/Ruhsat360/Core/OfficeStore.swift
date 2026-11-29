@@ -209,11 +209,23 @@ final class OfficeStore {
                 "projectId": projectId,
                 "storagePath": path,
                 "name": name,
+                "contentType": contentType,
+                "size": data.count,
             ])
         } catch {
             // Kayıt oluşturulamadıysa yetim dosya bırakma.
             try? await reference.delete()
             throw Self.readable(error, fallback: "Evrak projeye eklenemedi.")
+        }
+    }
+
+    /// Ofis ortak alanındaki evrakın indirme bağlantısını alır; istek
+    /// Storage kurallarıyla (ofis üyeliği) yetkilendirilir.
+    func downloadURL(storagePath: String) async throws -> URL {
+        do {
+            return try await Storage.storage().reference(withPath: storagePath).downloadURL()
+        } catch {
+            throw SignInError("Evrak açılamadı: \(error.localizedDescription)")
         }
     }
 

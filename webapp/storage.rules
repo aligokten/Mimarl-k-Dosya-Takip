@@ -39,10 +39,12 @@ service firebase.storage {
 
     // Proje evrakları: offices/{officeId}/projects/{projectId}/documents/{dosya}
     // Evrak kaydı (projedeki documents listesi) addProjectDocument
-    // fonksiyonuyla yazılır. Yüklenen dosya değiştirilemez.
+    // fonksiyonuyla yazılır; kayıtta kalıcı indirme bağlantısı tutulmaz,
+    // dosya her açılışta bu kurallarla yeniden yetkilendirilir.
+    // Yüklenen dosyanın üzerine yazılamaz.
     match /offices/{officeId}/projects/{projectId}/documents/{fileName} {
       allow read, delete: if hasOfficeAccess(officeId);
-      allow create: if hasOfficeAccess(officeId) && isAllowedDocument();
+      allow create: if resource == null && hasOfficeAccess(officeId) && isAllowedDocument();
       allow update: if false;
     }
 

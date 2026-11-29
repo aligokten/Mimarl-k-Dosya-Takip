@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ProjectDetailView: View {
     @Environment(OfficeStore.self) private var store
+    @Environment(\.openURL) private var openURL
     let project: Project
     @State private var feed = ActivityFeed()
     /// İşlemi süren aşamalar (çift dokunmayı engellemek için).
@@ -128,6 +129,16 @@ struct ProjectDetailView: View {
             ))
         } catch {
             errorMessage = "Dosya okunamadı: \(error.localizedDescription)"
+        }
+    }
+
+    private func open(storagePath: String) {
+        Task {
+            do {
+                openURL(try await store.downloadURL(storagePath: storagePath))
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -330,6 +341,14 @@ struct ProjectDetailView: View {
                         Link(destination: url) {
                             Image(systemName: "arrow.up.forward.square")
                         }
+                        .accessibilityLabel("\(document.name) aç")
+                    } else if let path = document.storagePath {
+                        Button {
+                            open(storagePath: path)
+                        } label: {
+                            Image(systemName: "arrow.up.forward.square")
+                        }
+                        .buttonStyle(.borderless)
                         .accessibilityLabel("\(document.name) aç")
                     }
                 }

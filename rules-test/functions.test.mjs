@@ -230,7 +230,10 @@ async function staffCaller(email = "personel@x.com", { member = true } = {}) {
     uid: cred.user.uid,
     upload: (path, contentType = "application/pdf") =>
       uploadBytes(ref(storage, path), new Uint8Array([0x25, 0x50, 0x44, 0x46]), { contentType }),
-    addDocument: (data) => httpsCallable(fns, "addProjectDocument")({ officeId: "o1", projectId: "p1", ...data }),
+    addDocument: (data) =>
+      httpsCallable(fns, "addProjectDocument")({
+        officeId: "o1", projectId: "p1", contentType: "application/pdf", size: 4, ...data,
+      }),
     stage: (data) => httpsCallable(fns, "setProjectStage")({ officeId: "o1", projectId: "p1", serviceId: "s1", ...data }),
     note: (text) => httpsCallable(fns, "addProjectNote")({ officeId: "o1", projectId: "p1", text }),
   };
@@ -338,7 +341,8 @@ test("evrak: yüklenen dosya projeye kaydedilir; hareket ve bildirim yazılır",
   assert.equal(saved.kind, "DIJITAL");
   assert.equal(saved.storagePath, path);
   assert.equal(saved.contentType, "application/pdf");
-  assert.ok(saved.url.includes("ruhsat-basvuru.pdf"));
+  assert.equal(saved.size, 4);
+  assert.equal(saved.url, undefined, "kalıcı indirme bağlantısı tutulmamalı");
 
   const acts = await listDocs("offices/o1/projects/p1/activities");
   assert.equal(acts.length, 1);
@@ -357,12 +361,12 @@ test("evrak: aynı dosya ikinci kez kaydedilmez", async () => {
   assert.equal((await adminGet("offices/o1/projects/p1")).documents.length, 1);
 });
 
-test("evrak: yüklenmemiş dosya reddedilir", async () => {
+test("evrak: izin verilmeyen tür ve boyut reddedilir", async () => {
   const me = await staffCaller();
-  await expectCode(
-    me.addDocument({ storagePath: "offices/o1/projects/p1/documents/yok.pdf", name: "Yok" }),
-    "not-found"
-  );
+  const path = "offices/o1/projects/p1/documents/x.html";
+  await expectCode(me.addDocument({ storagePath: path, name: "X", contentType: "text/html" }), "invalid-argument");
+  await expectCode(me.addDocument({ storagePath: path, name: "X", size: 30 * 1024 * 1024 }), "invalid-argument");
+  await expectCode(me.addDocument({ storagePath: path, name: "X", size: 0 }), "invalid-argument");
 });
 
 test("evrak: başka proje veya ofis yolu reddedilir", async () => {
@@ -373,6 +377,10 @@ test("evrak: başka proje veya ofis yolu reddedilir", async () => {
   );
   await expectCode(
     me.addDocument({ storagePath: "offices/o1/projects/p1/documents/../../p2/documents/x.pdf", name: "X" }),
+    "invalid-argument"
+  );
+  await expectCode(
+    me.addDocument({ storagePath: "offices/o1/projects/p1/documents/alt/x.pdf", name: "X" }),
     "invalid-argument"
   );
 });

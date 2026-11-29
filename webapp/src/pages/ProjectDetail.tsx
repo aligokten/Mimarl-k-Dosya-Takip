@@ -9,6 +9,7 @@ import {
   disableProjectShare,
   enableProjectShare,
   loadActivities,
+  openStorageDocument,
   patchProject,
   uid,
   useApp,
@@ -1125,12 +1126,26 @@ function DocumentsTab({ project }: { project: Project }) {
                         Bağlantıyı Aç
                       </a>
                     )}
+                    {!docItem.url && docItem.storagePath && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onDownload(docItem);
+                          openStorageDocument(docItem.storagePath!).catch(() =>
+                            alert("Evrak açılamadı. Bağlantınızı kontrol edip tekrar deneyin.")
+                          );
+                        }}
+                        className="text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        Aç
+                      </button>
+                    )}
                     {docItem.physicalLocation && (
-                      <span className={docItem.url ? "ml-2" : ""}>
+                      <span className={docItem.url || docItem.storagePath ? "ml-2" : ""}>
                         {docItem.physicalLocation}
                       </span>
                     )}
-                    {!docItem.url && !docItem.physicalLocation && "-"}
+                    {!docItem.url && !docItem.storagePath && !docItem.physicalLocation && "-"}
                   </td>
                   <td className="px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
                     {format(new Date(docItem.createdAt), "d MMM yyyy", {

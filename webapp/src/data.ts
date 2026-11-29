@@ -2213,3 +2213,18 @@ export async function loadPublicShare(token: string): Promise<PublicShare | null
   const snap = await getDoc(doc(db(), "publicShares", token));
   return snap.exists() ? (snap.data() as PublicShare) : null;
 }
+
+// Ofis ortak alanındaki (Firebase Storage) evrakı yeni sekmede açar.
+// Bağlantı her açılışta alınır; Storage kuralları ofis üyeliğini denetler.
+export async function openStorageDocument(storagePath: string): Promise<void> {
+  // Açılır pencere engelleyicisine takılmamak için sekme hemen açılır.
+  const tab = window.open("", "_blank");
+  try {
+    const url = await getDownloadURL(storageRef(storage(), storagePath));
+    if (tab) tab.location.href = url;
+    else window.location.assign(url);
+  } catch (err) {
+    tab?.close();
+    throw err;
+  }
+}
