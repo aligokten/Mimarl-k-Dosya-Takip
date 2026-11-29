@@ -1,9 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(QuickLook)
+import QuickLook
+#endif
 
 struct ProjectDetailView: View {
     @Environment(OfficeStore.self) private var store
+    @Environment(SessionStore.self) private var session
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismissView
     let project: Project
     @State private var feed = ActivityFeed()
     /// İşlemi süren aşamalar (çift dokunmayı engellemek için).
@@ -19,6 +24,19 @@ struct ProjectDetailView: View {
     @State private var uploadName = ""
     @State private var uploading = false
 
+    // Faz 1: düzenleme
+    @State private var busy = false
+    @State private var showEdit = false
+    @State private var showTeam = false
+    @State private var showAuthors = false
+    @State private var confirmDelete = false
+    @State private var editingService: ProjectService?
+    @State private var editingDocument: ProjectDocument?
+    @State private var documentToDelete: ProjectDocument?
+    @State private var editingNote: ProjectNote?
+    @State private var noteDraft = ""
+    @State private var previewURL: URL?
+
     /// Adı sorulmayı bekleyen dosya.
     struct PendingUpload {
         let data: Data
@@ -32,12 +50,87 @@ struct ProjectDetailView: View {
             summarySection
             locationSection
             peopleSection
+            teamSection
             servicesSection
+            addServiceSection
             documentsSection
             notesSection
             activitySection
         }
         .brandBackground()
+        .disabled(busy)
+        .overlay { if busy { ProgressView().controlSize(.large) } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { actionsMenu } }
+        .sheet(isPresented: $showEdit) { ProjectFormView(project: project) }
+        .sheet(isPresented: $showTeam) {
+            SelectionSheet(
+                title: "Ekip",
+                items: store.members.map { SelectionItem(id: $0.id, title: $0.displayName, subtitle: $0.email) },
+                selected: Set(project.memberIds)
+            ) { ids in
+                run("Ekip kaydedilemedi.") { _ = try await store.projectAction("setMembers", projectId: project.id, ["memberIds": Array(ids)], fallback: "Ekip kaydedilemedi.") }
+            }
+        }
+        .sheet(isPresented: $showAuthors) {
+            SelectionSheet(
+                title: "Müellifler",
+                items: store.professionals.map { SelectionItem(id: $0.id, title: $0.name, subtitle: $0.profession) },
+                selected: Set(project.authorIds),
+                emptyText: "Henüz uzman eklenmemiş. Uzmanlar web panelinden eklenir."
+            ) { ids in
+                run("Müellifler kaydedilemedi.") { _ = try await store.projectAction("setAuthors", projectId: project.id, ["authorIds": Array(ids)], fallback: "Müellifler kaydedilemedi.") }
+            }
+        }
+        .sheet(item: $editingService) { service in
+            ServiceDateSheet(title: store.serviceTypes[service.serviceTypeId]?.name ?? "Hizmet", date: DateText.parse(service.targetDate)) { date in
+                run("Hedef tarih kaydedilemedi.") {
+                    _ = try await store.projectAction("updateService", projectId: project.id, ["serviceId": service.id, "targetDate": date.map(Self.dayString) ?? ""], fallback: "Hedef tarih kaydedilemedi.")
+                }
+            }
+        }
+        .sheet(item: $editingDocument) { document in
+            DocumentEditSheet(document: document) { fields in
+                var payload = fields
+                payload["documentId"] = document.id
+                run("Evrak kaydedilemedi.") { _ = try await store.projectAction("updateDocument", projectId: project.id, payload, fallback: "Evrak kaydedilemedi.") }
+            }
+        }
+        .confirmationDialog("Projeyi sil", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Projeyi Sil", role: .destructive) {
+                run("Proje silinemedi.") {
+                    try await store.projectAction("delete", projectId: project.id, fallback: "Proje silinemedi.")
+                    dismissView()
+                }
+            }
+        } message: {
+            Text("\"\(project.name)\" tüm hizmet, evrak ve notlarıyla kalıcı olarak silinecek.")
+        }
+        .confirmationDialog(
+            "Evrakı sil",
+            isPresented: Binding(get: { documentToDelete != nil }, set: { if !$0 { documentToDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: documentToDelete
+        ) { document in
+            Button("Sil", role: .destructive) {
+                run("Evrak silinemedi.") { _ = try await store.projectAction("deleteDocument", projectId: project.id, ["documentId": document.id], fallback: "Evrak silinemedi.") }
+            }
+        } message: { document in
+            Text("\"\(document.name)\" evrakı ve dosyası silinecek.")
+        }
+        .alert("Notu düzenle", isPresented: Binding(get: { editingNote != nil }, set: { if !$0 { editingNote = nil } })) {
+            TextField("Not", text: $noteDraft, axis: .vertical)
+            Button("Vazgeç", role: .cancel) { editingNote = nil }
+            Button("Kaydet") {
+                if let note = editingNote {
+                    let text = noteDraft
+                    run("Not kaydedilemedi.") { _ = try await store.projectAction("updateNote", projectId: project.id, ["noteId": note.id, "text": text], fallback: "Not kaydedilemedi.") }
+                }
+                editingNote = nil
+            }
+        }
+        #if canImport(QuickLook)
+        .quickLookPreview($previewURL)
+        #endif
         .navigationTitle(project.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -133,14 +226,89 @@ struct ProjectDetailView: View {
         }
     }
 
-    private func open(storagePath: String) {
+    /// Evrakı indirip uygulama içinde Quick Look ile açar.
+    private func open(storagePath: String, name: String) {
         Task {
+            busy = true
+            defer { busy = false }
             do {
-                openURL(try await store.downloadURL(storagePath: storagePath))
+                let remote = try await store.downloadURL(storagePath: storagePath)
+                let (data, _) = try await URLSession.shared.data(from: remote)
+                let ext = (storagePath as NSString).pathExtension
+                let safe = name.replacingOccurrences(of: "/", with: "-")
+                let local = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+                let file = local.appendingPathComponent(ext.isEmpty ? safe : "\(safe).\(ext)")
+                try data.write(to: file)
+                previewURL = file
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = "Evrak açılamadı: \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Kısa sunucu işlemi: bekleme göstergesi ve hata mesajıyla.
+    private func run(_ fallback: String, _ operation: @escaping () async throws -> Void) {
+        Task {
+            busy = true
+            defer { busy = false }
+            do {
+                try await operation()
+            } catch {
+                errorMessage = error.localizedDescription.isEmpty ? fallback : error.localizedDescription
+            }
+        }
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private func canEdit(_ note: ProjectNote) -> Bool {
+        session.isAdmin || (note.authorUid != nil && note.authorUid == session.member?.uid)
+    }
+
+    // MARK: - Menü
+
+    private var actionsMenu: some View {
+        Menu {
+            Button("Bilgileri Düzenle", systemImage: "pencil") { showEdit = true }
+            Menu("Durum", systemImage: "flag.checkered") {
+                Picker("Durum", selection: Binding(
+                    get: { project.status },
+                    set: { status in
+                        run("Durum değiştirilemedi.") { _ = try await store.projectAction("setStatus", projectId: project.id, ["status": status.rawValue], fallback: "Durum değiştirilemedi.") }
+                    }
+                )) {
+                    ForEach(ProjectStatus.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+            }
+            Menu("Öncelik", systemImage: "flag") {
+                Picker("Öncelik", selection: Binding(
+                    get: { project.priority },
+                    set: { priority in
+                        run("Öncelik değiştirilemedi.") { _ = try await store.projectAction("setPriority", projectId: project.id, ["priority": priority?.rawValue ?? ""], fallback: "Öncelik değiştirilemedi.") }
+                    }
+                )) {
+                    Text("Belirtilmedi").tag(Priority?.none)
+                    ForEach(Priority.allCases) { Text($0.label).tag(Priority?.some($0)) }
+                }
+            }
+            Button("Ekip Ata", systemImage: "person.2") { showTeam = true }
+            Button("Müellif Ata", systemImage: "person.text.rectangle") { showAuthors = true }
+            if session.isAdmin {
+                Divider()
+                Button("Projeyi Sil", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            }
+        } label: {
+            Label("İşlemler", systemImage: "ellipsis.circle")
+        }
+        .accessibilityLabel("Proje işlemleri")
     }
 
     private func prepareUpload(_ upload: PendingUpload) {
@@ -329,11 +497,95 @@ struct ProjectDetailView: View {
                         .accessibilityHint(done ? "Aşamayı geri al" : "Aşamayı tamamlandı işaretle")
                     }
                 } header: {
-                    Text(type?.name ?? "Hizmet")
+                    HStack {
+                        Text(type?.name ?? "Hizmet")
+                        Spacer()
+                        Menu {
+                            Picker("Durum", selection: Binding(
+                                get: { service.status },
+                                set: { status in
+                                    run("Hizmet durumu değiştirilemedi.") {
+                                        _ = try await store.projectAction("updateService", projectId: project.id, ["serviceId": service.id, "status": status.rawValue], fallback: "Hizmet durumu değiştirilemedi.")
+                                    }
+                                }
+                            )) {
+                                ForEach(ProjectStatus.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }
+                            Button("Hedef Tarih", systemImage: "calendar") { editingService = service }
+                            Divider()
+                            Button("Hizmeti Kaldır", systemImage: "minus.circle", role: .destructive) {
+                                run("Hizmet kaldırılamadı.") {
+                                    _ = try await store.projectAction("removeService", projectId: project.id, ["serviceId": service.id], fallback: "Hizmet kaldırılamadı.")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").font(.body)
+                        }
+                        .accessibilityLabel("\(type?.name ?? "Hizmet") işlemleri")
+                    }
                 }
                 .glassRow()
             }
         }
+    }
+
+    @ViewBuilder
+    private var addServiceSection: some View {
+        let used = Set(project.services.map(\.serviceTypeId))
+        let available = store.serviceTypes.values
+            .filter { !used.contains($0.id) }
+            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        if !available.isEmpty {
+            Section {
+                Menu {
+                    ForEach(available) { type in
+                        Button(type.name) {
+                            run("Hizmet eklenemedi.") {
+                                _ = try await store.projectAction("addService", projectId: project.id, ["serviceTypeId": type.id], fallback: "Hizmet eklenemedi.")
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Hizmet Ekle", systemImage: "plus.circle")
+                }
+            }
+            .glassRow()
+        }
+    }
+
+    @ViewBuilder
+    private var teamSection: some View {
+        let team = store.members.filter { project.memberIds.contains($0.id) }
+        let authors = store.professionals.filter { project.authorIds.contains($0.id) }
+        Section {
+            if team.isEmpty {
+                Text("Atanmış kimse yok").foregroundStyle(Brand.muted)
+            }
+            ForEach(team) { member in
+                Label(member.displayName, systemImage: "person.fill")
+            }
+            ForEach(authors) { author in
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(author.name)
+                        Text(["Müellif", author.profession].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(Brand.muted)
+                    }
+                } icon: {
+                    Image(systemName: "person.text.rectangle")
+                }
+            }
+        } header: {
+            HStack {
+                Text("Ekip")
+                Spacer()
+                Button("Düzenle") { showTeam = true }
+                    .font(.brand(.caption, weight: .semibold))
+                    .buttonStyle(.borderless)
+            }
+        }
+        .glassRow()
     }
 
     private var documentsSection: some View {
@@ -364,13 +616,21 @@ struct ProjectDetailView: View {
                         .accessibilityLabel("\(document.name) aç")
                     } else if let path = document.storagePath {
                         Button {
-                            open(storagePath: path)
+                            open(storagePath: path, name: document.name)
                         } label: {
                             Image(systemName: "arrow.up.forward.square")
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("\(document.name) aç")
                     }
+                }
+                .contextMenu {
+                    Button("Düzenle", systemImage: "pencil") { editingDocument = document }
+                    Button("Sil", systemImage: "trash", role: .destructive) { documentToDelete = document }
+                }
+                .swipeActions {
+                    Button("Sil", systemImage: "trash", role: .destructive) { documentToDelete = document }
+                    Button("Düzenle", systemImage: "pencil") { editingDocument = document }
                 }
             }
             if uploading {
@@ -433,6 +693,22 @@ struct ProjectDetailView: View {
                         .font(.caption)
                         .foregroundStyle(Brand.muted)
                 }
+                .contextMenu {
+                    if canEdit(note) {
+                        Button("Düzenle", systemImage: "pencil") { noteDraft = note.text; editingNote = note }
+                        Button("Sil", systemImage: "trash", role: .destructive) {
+                            run("Not silinemedi.") { _ = try await store.projectAction("deleteNote", projectId: project.id, ["noteId": note.id], fallback: "Not silinemedi.") }
+                        }
+                    }
+                }
+                .swipeActions {
+                    if canEdit(note) {
+                        Button("Sil", systemImage: "trash", role: .destructive) {
+                            run("Not silinemedi.") { _ = try await store.projectAction("deleteNote", projectId: project.id, ["noteId": note.id], fallback: "Not silinemedi.") }
+                        }
+                        Button("Düzenle", systemImage: "pencil") { noteDraft = note.text; editingNote = note }
+                    }
+                }
             }
         }
         .glassRow()
@@ -481,5 +757,207 @@ private struct PersonRow: Identifiable {
         guard let contact else { return nil }
         self.role = role
         self.contact = contact
+    }
+}
+
+
+// MARK: - Yardımcı sayfalar
+
+struct SelectionItem: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String?
+}
+
+/// Çoklu seçim (ekip, müellif) sayfası.
+struct SelectionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let items: [SelectionItem]
+    @State var selected: Set<String>
+    var emptyText = "Liste boş."
+    let onSave: (Set<String>) -> Void
+
+    init(title: String, items: [SelectionItem], selected: Set<String>, emptyText: String = "Liste boş.", onSave: @escaping (Set<String>) -> Void) {
+        self.title = title
+        self.items = items
+        _selected = State(initialValue: selected)
+        self.emptyText = emptyText
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(items) { item in
+                    Button {
+                        if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).foregroundStyle(Brand.ink)
+                                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                    Text(subtitle).font(.caption).foregroundStyle(Brand.muted)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected.contains(item.id) ? Brand.orange : Brand.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .glassRow()
+                    .accessibilityAddTraits(selected.contains(item.id) ? .isSelected : [])
+                }
+            }
+            .brandBackground()
+            .overlay {
+                if items.isEmpty {
+                    ContentUnavailableView(emptyText, systemImage: "person.2")
+                }
+            }
+            .navigationTitle(title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Kaydet") { onSave(selected); dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 440)
+        #endif
+    }
+}
+
+/// Hizmet hedef tarihi.
+struct ServiceDateSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    @State private var hasDate: Bool
+    @State private var date: Date
+    let onSave: (Date?) -> Void
+
+    init(title: String, date: Date?, onSave: @escaping (Date?) -> Void) {
+        self.title = title
+        _hasDate = State(initialValue: date != nil)
+        _date = State(initialValue: date ?? Date())
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    Toggle("Hedef tarih var", isOn: $hasDate)
+                    if hasDate {
+                        DatePicker("Hedef tarih", selection: $date, displayedComponents: .date)
+                            .datePickerStyle(.graphical)
+                            .environment(\.locale, Locale(identifier: "tr_TR"))
+                    }
+                }
+                .glassRow()
+            }
+            .formStyle(.grouped)
+            .brandBackground()
+            .navigationTitle(title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Kaydet") { onSave(hasDate ? date : nil); dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 460)
+        #endif
+    }
+}
+
+/// Evrak ayrıntıları: ad, tür, fiziksel konum, geçerlilik tarihi.
+struct DocumentEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let document: ProjectDocument
+    let onSave: ([String: Any]) -> Void
+
+    @State private var name: String
+    @State private var kind: String
+    @State private var place: String
+    @State private var hasExpiry: Bool
+    @State private var expiry: Date
+
+    init(document: ProjectDocument, onSave: @escaping ([String: Any]) -> Void) {
+        self.document = document
+        self.onSave = onSave
+        _name = State(initialValue: document.name)
+        _kind = State(initialValue: document.kind ?? "DIJITAL")
+        _place = State(initialValue: document.physicalLocation ?? "")
+        let parsed = DateText.parse(document.expiryDate)
+        _hasExpiry = State(initialValue: parsed != nil)
+        _expiry = State(initialValue: parsed ?? Date())
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    Section {
+                        TextField("Evrak adı", text: $name)
+                        Picker("Tür", selection: $kind) {
+                            Text("Dijital").tag("DIJITAL")
+                            Text("Fiziksel").tag("FIZIKSEL")
+                            Text("Dijital + Fiziksel").tag("IKISI_DE")
+                        }
+                        if kind != "DIJITAL" {
+                            TextField("Fiziksel konum (ör. Arşiv dolabı 3)", text: $place)
+                        }
+                    }
+                    Section {
+                        Toggle("Geçerlilik tarihi var", isOn: $hasExpiry)
+                        if hasExpiry {
+                            DatePicker("Geçerlilik", selection: $expiry, displayedComponents: .date)
+                                .environment(\.locale, Locale(identifier: "tr_TR"))
+                        }
+                    } footer: {
+                        Text("Süresi dolmadan önce hatırlatma gönderilir.")
+                    }
+                }
+                .glassRow()
+            }
+            .formStyle(.grouped)
+            .brandBackground()
+            .navigationTitle("Evrak")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Kaydet") {
+                        let formatter = DateFormatter()
+                        formatter.calendar = Calendar(identifier: .gregorian)
+                        formatter.locale = Locale(identifier: "en_US_POSIX")
+                        formatter.dateFormat = "yyyy-MM-dd"
+                        onSave([
+                            "name": name,
+                            "kind": kind,
+                            "physicalLocation": kind == "DIJITAL" ? "" : place,
+                            "expiryDate": hasExpiry ? formatter.string(from: expiry) : "",
+                        ])
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 420)
+        #endif
     }
 }

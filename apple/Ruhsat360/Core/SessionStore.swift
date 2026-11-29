@@ -30,6 +30,12 @@ final class SessionStore {
     private(set) var phase: Phase = .loading
     private(set) var office: Office?
     private(set) var member: Member?
+
+    /// Ofis yöneticisi mi? (rol ADMIN ya da ofis sahibi; sunucu ayrıca denetler)
+    var isAdmin: Bool {
+        guard let member else { return false }
+        return member.role == "ADMIN" || office?.ownerUid == member.uid
+    }
     /// Hesaba bağlı giriş sağlayıcıları ("password", "google.com", "apple.com").
     private(set) var linkedProviders: Set<String> = []
 

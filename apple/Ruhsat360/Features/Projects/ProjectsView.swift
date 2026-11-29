@@ -9,6 +9,7 @@ struct ProjectsView: View {
     @State private var search = ""
     @State private var filter: StatusFilter = .ongoing
     @State private var selection: String?
+    @State private var showNewProject = false
 
     enum StatusFilter: String, CaseIterable, Identifiable {
         case ongoing, completed, stopped, all
@@ -99,6 +100,7 @@ struct ProjectsView: View {
             .searchable(text: $search, prompt: "Proje, müşteri, ada/parsel")
             .toolbar {
                 ToolbarItemGroup {
+                    Button("Yeni Proje", systemImage: "plus") { showNewProject = true }
                     NotificationsButton(action: onShowNotifications)
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }
@@ -106,6 +108,12 @@ struct ProjectsView: View {
             #if os(macOS)
             .navigationSplitViewColumnWidth(min: 320, ideal: 380)
             #endif
+            .sheet(isPresented: $showNewProject) {
+                ProjectFormView(project: nil) { newId in
+                    filter = .ongoing
+                    selection = newId
+                }
+            }
         } detail: {
             if let project = store.project(id: selection) {
                 ProjectDetailView(project: project)

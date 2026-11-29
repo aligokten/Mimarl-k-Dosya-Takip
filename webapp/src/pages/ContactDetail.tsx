@@ -141,29 +141,31 @@ export default function ContactDetail() {
             </a>
           )}
         </div>
-        <DeleteButton
-          confirmMessage="Bu kişiyi silmek istediğinize emin misiniz?"
-          onDelete={async () => {
-            const usedAsClient = db.projects.some(
-              (p) => p.clientId === contact.id
-            );
-            if (usedAsClient) {
-              window.alert(
-                "Bu kişi bazı projelerde müşteri/iş sahibi olarak kayıtlı. Önce o projeleri silin veya başka kişiye bağlayın."
+        {db.me?.role === "ADMIN" && (
+          <DeleteButton
+            confirmMessage="Bu kişiyi silmek istediğinize emin misiniz?"
+            onDelete={async () => {
+              const usedAsClient = db.projects.some(
+                (p) => p.clientId === contact.id
               );
-              return;
-            }
-            for (const p of db.projects) {
-              const patch: Partial<{ landOwnerId: string; contractorId: string }> =
-                {};
-              if (p.landOwnerId === contact.id) patch.landOwnerId = "";
-              if (p.contractorId === contact.id) patch.contractorId = "";
-              if (Object.keys(patch).length) await patchProject(p.id, patch);
-            }
-            await deleteContact(contact.id);
-            navigate("/kisiler");
-          }}
-        />
+              if (usedAsClient) {
+                window.alert(
+                  "Bu kişi bazı projelerde müşteri/iş sahibi olarak kayıtlı. Önce o projeleri silin veya başka kişiye bağlayın."
+                );
+                return;
+              }
+              for (const p of db.projects) {
+                const patch: Partial<{ landOwnerId: string; contractorId: string }> =
+                  {};
+                if (p.landOwnerId === contact.id) patch.landOwnerId = "";
+                if (p.contractorId === contact.id) patch.contractorId = "";
+                if (Object.keys(patch).length) await patchProject(p.id, patch);
+              }
+              await deleteContact(contact.id);
+              navigate("/kisiler");
+            }}
+          />
+        )}
       </div>
 
       {contact.roles.includes("ARSA_SAHIBI") && (

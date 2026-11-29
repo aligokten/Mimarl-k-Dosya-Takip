@@ -689,3 +689,112 @@ test("App Review demo: yalnızca platform yöneticisi hazırlar; hesap ve ofis �
   assert.notEqual(again.data.password, res.data.password);
   assert.equal((await listDocs("offices/office-appstore-demo/projects")).length, 3);
 });
+
+// ---------------------------------------------------------------------------
+// projectAction (Faz 1)
+// ---------------------------------------------------------------------------
+
+async function projectCaller(email = "proje@x.com", role = "STAFF") {
+  const me = await staffCaller(email);
+  if (role !== "STAFF") {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `offices/o1/members/${me.uid}`), { role }, { merge: true });
+    });
+  }
+  const app = apps[apps.length - 1];
+  const fn = httpsCallable(getFunctions(app, "europe-west1"), "projectAction");
+  return { uid: me.uid, act: (action, data = {}) => fn({ officeId: "o1", projectId: "p1", action, ...data }) };
+}
+
+test("projectAction: proje oluşturma hizmetlerle ve hareket kaydıyla", async () => {
+  const me = await projectCaller();
+  const res = await me.act("create", {
+    project: { name: "Yeni Konut", clientId: "c1", district: "Milas", priority: "YUKSEK", evil: "x" },
+    serviceTypeIds: ["t1", "yok"],
+  });
+  const project = await adminGet(`offices/o1/projects/${res.data.projectId}`);
+  assert.equal(project.name, "Yeni Konut");
+  assert.equal(project.priority, "YUKSEK");
+  assert.equal(project.evil, undefined);
+  assert.equal(project.services.length, 1);
+  assert.deepEqual(project.memberIds, [me.uid]);
+  const acts = await listDocs(`offices/o1/projects/${res.data.projectId}/activities`);
+  assert.equal(acts[0].type, "PROJE_OLUSTURULDU");
+  await expectCode(me.act("create", { project: { name: "Müşterisiz" } }), "invalid-argument");
+});
+
+test("projectAction: bilgi güncelleme, durum ve hizmet işlemleri", async () => {
+  const me = await projectCaller();
+  await me.act("updateInfo", { project: { name: "Burgaz Konut 2", parsel: "", ownerUid: "kotu" } });
+  let project = await adminGet("offices/o1/projects/p1");
+  assert.equal(project.name, "Burgaz Konut 2");
+  assert.equal(project.parsel, undefined);
+  assert.equal(project.ownerUid, undefined);
+
+  await me.act("setStatus", { status: "DURDURULDU" });
+  await me.act("addService", { serviceTypeId: "t1", targetDate: "2027-01-15" });
+  project = await adminGet("offices/o1/projects/p1");
+  assert.equal(project.status, "DURDURULDU");
+  assert.equal(project.services.length, 2);
+  const added = project.services[1];
+  assert.equal(added.targetDate, "2027-01-15");
+  await me.act("updateService", { serviceId: added.id, status: "TAMAMLANDI", targetDate: "" });
+  project = await adminGet("offices/o1/projects/p1");
+  assert.equal(project.services[1].status, "TAMAMLANDI");
+  assert.equal(project.services[1].targetDate, undefined);
+  await me.act("removeService", { serviceId: added.id });
+  assert.equal((await adminGet("offices/o1/projects/p1")).services.length, 1);
+  await expectCode(me.act("setStatus", { status: "SILINDI" }), "invalid-argument");
+});
+
+test("projectAction: ekip atamada yalnızca ofis üyeleri kalır, eklenen bildirim alır", async () => {
+  const me = await projectCaller();
+  await me.act("setMembers", { memberIds: ["owner", "yabanci", me.uid] });
+  const project = await adminGet("offices/o1/projects/p1");
+  assert.deepEqual([...project.memberIds].sort(), [me.uid, "owner"].sort());
+  const notes = await listDocs("offices/o1/notifications");
+  assert.ok(notes.some((n) => n.forUid === "owner" && /görevli/.test(n.text)));
+});
+
+test("projectAction: notu yalnızca yazan ya da yönetici değiştirir", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/projects/p1"), {
+      noteList: [{ id: "n1", text: "Başkasının notu", authorUid: "owner", authorName: "Patron", createdAt: "2026-11-01" }],
+    }, { merge: true });
+  });
+  const me = await projectCaller();
+  await expectCode(me.act("updateNote", { noteId: "n1", text: "değişti" }), "permission-denied");
+  await expectCode(me.act("deleteNote", { noteId: "n1" }), "permission-denied");
+  const adminCaller = await projectCaller("yonetici@x.com", "ADMIN");
+  await adminCaller.act("updateNote", { noteId: "n1", text: "Düzeltildi" });
+  assert.equal((await adminGet("offices/o1/projects/p1")).noteList[0].text, "Düzeltildi");
+  await adminCaller.act("deleteNote", { noteId: "n1" });
+  assert.equal((await adminGet("offices/o1/projects/p1")).noteList.length, 0);
+});
+
+test("projectAction: evrak ayrıntıları ve silme", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/projects/p1"), {
+      documents: [{ id: "d1", name: "Tapu", kind: "DIJITAL", storagePath: "offices/o1/projects/p1/documents/x.pdf" }],
+    }, { merge: true });
+  });
+  const me = await projectCaller();
+  await me.act("updateDocument", { documentId: "d1", kind: "IKISI_DE", physicalLocation: "Arşiv 3", expiryDate: "2027-05-01" });
+  let d = (await adminGet("offices/o1/projects/p1")).documents[0];
+  assert.equal(d.kind, "IKISI_DE");
+  assert.equal(d.physicalLocation, "Arşiv 3");
+  assert.equal(d.expiryDate, "2027-05-01");
+  await expectCode(me.act("updateDocument", { documentId: "d1", kind: "KAGIT" }), "invalid-argument");
+  await me.act("deleteDocument", { documentId: "d1" });
+  assert.equal((await adminGet("offices/o1/projects/p1")).documents.length, 0);
+});
+
+test("projectAction: projeyi yalnızca yönetici siler", async () => {
+  const me = await projectCaller();
+  await expectCode(me.act("delete"), "permission-denied");
+  assert.notEqual(await adminGet("offices/o1/projects/p1"), null);
+  const adminCaller = await projectCaller("yonetici@x.com", "ADMIN");
+  await adminCaller.act("delete");
+  assert.equal(await adminGet("offices/o1/projects/p1"), null);
+  assert.equal(await adminGet("publicShares/tok1"), null);
+});

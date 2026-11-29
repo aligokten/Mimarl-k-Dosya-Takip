@@ -112,13 +112,15 @@ export default function ProjectDetail() {
               </option>
             ))}
           </select>
-          <DeleteButton
-            confirmMessage="Bu projeyi silmek istediğinize emin misiniz? Tüm hizmet ve evrak kayıtları silinecek."
-            onDelete={async () => {
-              await deleteProject(project.id);
-              navigate("/projeler");
-            }}
-          />
+          {db.me?.role === "ADMIN" && (
+            <DeleteButton
+              confirmMessage="Bu projeyi silmek istediğinize emin misiniz? Tüm hizmet ve evrak kayıtları silinecek."
+              onDelete={async () => {
+                await deleteProject(project.id);
+                navigate("/projeler");
+              }}
+            />
+          )}
         </div>
       </div>
 

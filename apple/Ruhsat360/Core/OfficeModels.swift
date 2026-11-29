@@ -35,7 +35,8 @@ enum ProjectStatus: String, CaseIterable {
     }
 }
 
-enum Priority: String {
+enum Priority: String, CaseIterable, Identifiable {
+    var id: String { rawValue }
     case low = "DUSUK"
     case medium = "ORTA"
     case high = "YUKSEK"
@@ -260,12 +261,14 @@ struct ProjectDocument: Identifiable {
 struct ProjectNote: Identifiable {
     let id: String
     let text: String
+    let authorUid: String?
     let authorName: String
     let createdAt: String?
 
     init(data: [String: Any]) {
         id = field(data, "id") ?? UUID().uuidString
         text = field(data, "text") ?? ""
+        authorUid = field(data, "authorUid")
         authorName = field(data, "authorName") ?? ""
         createdAt = field(data, "createdAt")
     }
@@ -291,6 +294,10 @@ struct Project: Identifiable {
     let services: [ProjectService]
     let documents: [ProjectDocument]
     let noteList: [ProjectNote]
+    let memberIds: [String]
+    let authorIds: [String]
+    let shareEnabled: Bool
+    let shareToken: String?
     let createdAt: String
     let updatedAt: String
 
@@ -315,6 +322,10 @@ struct Project: Identifiable {
         noteList = (data["noteList"] as? [[String: Any]] ?? [])
             .map(ProjectNote.init(data:))
             .sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+        memberIds = data["memberIds"] as? [String] ?? []
+        authorIds = data["authorIds"] as? [String] ?? []
+        shareEnabled = data["shareEnabled"] as? Bool ?? false
+        shareToken = field(data, "shareToken")
         createdAt = field(data, "createdAt") ?? ""
         updatedAt = field(data, "updatedAt") ?? createdAt
     }
@@ -439,5 +450,84 @@ enum DateText {
         return date.formatted(
             .dateTime.day().month(.abbreviated).year().hour().minute().locale(Locale(identifier: "tr_TR"))
         )
+    }
+}
+
+
+/// offices/{id}/members/{uid} — ekip atama listesi için özet.
+struct OfficeMember: Identifiable, Hashable {
+    let id: String
+    let displayName: String
+    let email: String
+    let role: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        email = field(data, "email") ?? ""
+        displayName = field(data, "displayName") ?? (email.isEmpty ? "Üye" : email)
+        role = field(data, "role") ?? "STAFF"
+    }
+}
+
+/// offices/{id}/professionals/{id} — müellif/uzman.
+struct Professional: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let profession: String?
+    let company: String?
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        name = field(data, "name") ?? "Uzman"
+        profession = field(data, "profession")
+        company = field(data, "company")
+    }
+}
+
+/// Proje formunda düzenlenen bilgi alanları (web: ProjectForm ile aynı).
+struct ProjectDraft {
+    var name = ""
+    var clientId = ""
+    var landOwnerId = ""
+    var contractorId = ""
+    var province = ""
+    var district = ""
+    var neighborhood = ""
+    var ada = ""
+    var parsel = ""
+    var pafta = ""
+    var address = ""
+    var notes = ""
+    var priority: Priority? = .medium
+    var serviceTypeIds: Set<String> = []
+
+    init() {}
+
+    init(project: Project) {
+        name = project.name
+        clientId = project.clientId ?? ""
+        landOwnerId = project.landOwnerId ?? ""
+        contractorId = project.contractorId ?? ""
+        province = project.province ?? ""
+        district = project.district ?? ""
+        neighborhood = project.neighborhood ?? ""
+        ada = project.ada ?? ""
+        parsel = project.parsel ?? ""
+        pafta = project.pafta ?? ""
+        address = project.address ?? ""
+        notes = project.notes ?? ""
+        priority = project.priority
+    }
+
+    /// Sunucuya gidecek alanlar (boş metin = alanı temizle).
+    var payload: [String: Any] {
+        func clean(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return [
+            "name": clean(name), "clientId": clientId, "landOwnerId": landOwnerId, "contractorId": contractorId,
+            "province": clean(province), "district": clean(district), "neighborhood": clean(neighborhood),
+            "ada": clean(ada), "parsel": clean(parsel), "pafta": clean(pafta),
+            "address": clean(address), "notes": clean(notes),
+            "priority": priority?.rawValue ?? "",
+        ]
     }
 }

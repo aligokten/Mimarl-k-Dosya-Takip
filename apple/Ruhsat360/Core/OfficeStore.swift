@@ -14,6 +14,8 @@ final class OfficeStore {
     private(set) var serviceTypes: [String: ServiceType] = [:]
     private(set) var contacts: [String: Contact] = [:]
     private(set) var notifications: [AppNotification] = []
+    private(set) var members: [OfficeMember] = []
+    private(set) var professionals: [Professional] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
 
@@ -79,6 +81,29 @@ final class OfficeStore {
                 self.contacts = map
             }
         })
+
+        startTeamListeners(office: office, officeId: officeId)
+    }
+
+    private func startTeamListeners(office: DocumentReference, officeId: String) {
+        listeners.append(office.collection("members").addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { OfficeMember(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.displayName.localizedCompare($1.displayName) == .orderedAscending }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.members = list
+            }
+        })
+        listeners.append(office.collection("professionals").addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { Professional(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.professionals = list
+            }
+        })
     }
 
     func stop() {
@@ -89,6 +114,8 @@ final class OfficeStore {
         serviceTypes = [:]
         contacts = [:]
         notifications = []
+        members = []
+        professionals = []
         projectsLoaded = false
         errorMessage = nil
     }
@@ -218,6 +245,38 @@ final class OfficeStore {
         } catch {
             throw Self.readable(error, fallback: "Not eklenemedi.")
         }
+    }
+
+    // MARK: - Proje işlemleri (projectAction)
+
+    /// Sunucudaki projectAction'ı çağırır; dönen veri (ör. yeni proje kimliği) döner.
+    @discardableResult
+    func projectAction(_ action: String, projectId: String? = nil, _ fields: [String: Any] = [:], fallback: String) async throws -> [String: Any] {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        var payload = fields
+        payload["officeId"] = officeId
+        payload["action"] = action
+        if let projectId { payload["projectId"] = projectId }
+        do {
+            let result = try await functions.httpsCallable("projectAction").call(payload)
+            return result.data as? [String: Any] ?? [:]
+        } catch {
+            throw Self.readable(error, fallback: fallback)
+        }
+    }
+
+    func createProject(_ draft: ProjectDraft) async throws -> String {
+        let result = try await projectAction(
+            "create",
+            ["project": draft.payload, "serviceTypeIds": Array(draft.serviceTypeIds)],
+            fallback: "Proje oluşturulamadı."
+        )
+        guard let id = result["projectId"] as? String else { throw SignInError("Proje oluşturulamadı.") }
+        return id
+    }
+
+    func updateProject(_ projectId: String, draft: ProjectDraft) async throws {
+        try await projectAction("updateInfo", projectId: projectId, ["project": draft.payload], fallback: "Proje kaydedilemedi.")
     }
 
     // MARK: - Evrak yükleme (Storage + Cloud Function)
