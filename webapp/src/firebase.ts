@@ -3,6 +3,7 @@ import {
   getAuth,
   connectAuthEmulator,
   GoogleAuthProvider,
+  OAuthProvider,
   type Auth,
 } from "firebase/auth";
 import {
@@ -72,6 +73,12 @@ let functionsInstance: Functions | null = null;
 const FUNCTIONS_REGION = "europe-west1";
 
 export const googleProvider = new GoogleAuthProvider();
+
+// Apple ile Giriş (App Store 4.8 — native uygulamayla aynı hesaplar).
+export const appleProvider = new OAuthProvider("apple.com");
+appleProvider.addScope("email");
+appleProvider.addScope("name");
+appleProvider.setCustomParameters({ locale: "tr_TR" });
 
 function ensureApp(): FirebaseApp {
   if (app) return app;

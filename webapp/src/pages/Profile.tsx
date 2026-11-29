@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import {
   computeLeaveBalance,
   deleteLeaveRequest,
+  linkAppleAccount,
+  linkedProviders,
   memberLeaveQuota,
   signOutUser,
   updateMyProfile,
@@ -19,6 +21,7 @@ import {
   MEMBER_ROLE_LABELS,
 } from "../types";
 import { Avatar } from "../App";
+import { AppleButton } from "./Auth";
 
 export default function Profile() {
   const app = useApp();
@@ -101,6 +104,8 @@ export default function Profile() {
           </div>
         </form>
       </div>
+
+      <SignInMethodsCard />
 
       {me.role !== "ADMIN" && <MyLeaveCard />}
 
@@ -212,6 +217,53 @@ function MyLeaveCard() {
           memberName={me.displayName || me.email}
           onClose={() => setModalOpen(false)}
         />
+      )}
+    </div>
+  );
+}
+
+// Hesaba bağlı giriş yöntemleri; Apple hesabı buradan bağlanır (native
+// uygulamada Apple ile girebilmek için aynı hesap kullanılmalı).
+function SignInMethodsCard() {
+  const [providers, setProviders] = useState<string[]>(() => linkedProviders());
+  const rows: { id: string; label: string }[] = [
+    { id: "password", label: "E-posta ve şifre" },
+    { id: "google.com", label: "Google" },
+    { id: "apple.com", label: "Apple" },
+  ];
+  return (
+    <div className={`${cardCls} p-6`}>
+      <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Giriş yöntemleri</h2>
+      <ul className="mt-3 space-y-2">
+        {rows.map((r) => {
+          const linked = providers.includes(r.id);
+          return (
+            <li key={r.id} className="flex items-center justify-between text-sm">
+              <span className="text-slate-700 dark:text-slate-200">{r.label}</span>
+              <span
+                className={
+                  linked
+                    ? "text-xs font-semibold text-emerald-600 dark:text-emerald-400"
+                    : "text-xs font-medium text-slate-400"
+                }
+              >
+                {linked ? "Bağlı" : "Bağlı değil"}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {!providers.includes("apple.com") && (
+        <div className="mt-4 max-w-xs">
+          <AppleButton
+            label="Apple hesabını bağla"
+            action={linkAppleAccount}
+            onDone={() => setProviders(linkedProviders())}
+          />
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            Bağladıktan sonra web panele ve iPhone/iPad/Mac uygulamasına Apple ile de girebilirsiniz.
+          </p>
+        </div>
       )}
     </div>
   );

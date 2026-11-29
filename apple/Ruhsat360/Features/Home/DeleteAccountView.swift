@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 /// Uygulama içinden hesap silme (App Store 5.1.1(v), KVKK silme talebi).
 /// Kimlik yeniden doğrulanır, ardından sunucudaki deleteMyAccount çağrılır.
@@ -15,6 +16,8 @@ struct DeleteAccountView: View {
     @State private var typedOfficeName = ""
     /// Son yeniden doğrulama (sunucu 10 dakikadan eski girişi kabul etmez).
     @State private var lastReauth: Date?
+    @State private var understood = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var isOwner: Bool {
         guard let office = session.office, let member = session.member else { return false }
@@ -106,7 +109,19 @@ struct DeleteAccountView: View {
         }
 
         Section {
-            if session.usesPasswordSignIn {
+            if session.reauthMethod == .apple {
+                Toggle("Bu işlemin geri alınamayacağını anlıyorum", isOn: $understood)
+                SignInWithAppleButton(.continue) { request in
+                    session.prepareAppleRequest(request)
+                } onCompletion: { result in
+                    deleteWithApple(result)
+                }
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .frame(height: 44)
+                .disabled(busy || !understood)
+                .opacity(understood ? 1 : 0.5)
+                if busy { HStack { Spacer(); ProgressView(); Spacer() } }
+            } else if session.usesPasswordSignIn {
                 SecureField("Şifreniz", text: $password)
                     .textContentType(.password)
             } else {
@@ -114,19 +129,25 @@ struct DeleteAccountView: View {
                     .font(.brand(.footnote))
                     .foregroundStyle(Brand.muted)
             }
-            Button(role: .destructive) {
-                errorMessage = nil
-                askFinalConfirmation = true
-            } label: {
-                HStack {
-                    Spacer()
-                    if busy { ProgressView() } else { Text("Hesabımı Kalıcı Olarak Sil").bold() }
-                    Spacer()
+            if session.reauthMethod != .apple {
+                Button(role: .destructive) {
+                    errorMessage = nil
+                    askFinalConfirmation = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        if busy { ProgressView() } else { Text("Hesabımı Kalıcı Olarak Sil").bold() }
+                        Spacer()
+                    }
                 }
+                .disabled(busy || (session.usesPasswordSignIn && password.isEmpty))
             }
-            .disabled(busy || (session.usesPasswordSignIn && password.isEmpty))
         } header: {
             Text("Kimlik doğrulama")
+        } footer: {
+            if session.reauthMethod == .apple {
+                Text("Silmeyi onaylamak için Apple ile kimliğinizi doğrulayın. Ruhsat360'ın Apple hesabınıza erişimi de kaldırılır.")
+            }
         }
     }
 
@@ -177,6 +198,26 @@ struct DeleteAccountView: View {
 
     // MARK: - İşlem
 
+    private func deleteWithApple(_ result: Result<ASAuthorization, Error>) {
+        guard !busy else { return }
+        busy = true
+        errorMessage = nil
+        Task {
+            do {
+                let code = try await session.completeApple(result, mode: .reauthenticate)
+                lastReauth = Date()
+                if let code { await session.revokeApple(authorizationCode: code) }
+                busy = false
+                deleteAccount()
+                return
+            } catch is SessionStore.AppleCancelled {
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+
     private func deleteAccount(confirmOfficeName: String? = nil) {
         guard !busy else { return }
         busy = true
@@ -184,11 +225,11 @@ struct DeleteAccountView: View {
         Task {
             do {
                 if lastReauth.map({ Date().timeIntervalSince($0) > 5 * 60 }) ?? true {
-                    if confirmOfficeName != nil && session.usesPasswordSignIn {
+                    if confirmOfficeName != nil && session.reauthMethod != .google {
                         // Şifre alanı ilk adımdaydı; süre dolduysa baştan başlat.
                         officeToDelete = nil
                         typedOfficeName = ""
-                        throw SignInError("Süre doldu. Şifrenizi girip tekrar deneyin.")
+                        throw SignInError("Süre doldu. Kimliğinizi yeniden doğrulayıp tekrar deneyin.")
                     }
                     try await session.reauthenticate(password: session.usesPasswordSignIn ? password : nil)
                     lastReauth = Date()

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import {
   signInWithPopup,
+  linkWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updatePassword,
@@ -35,7 +36,7 @@ import {
   deleteObject,
 } from "firebase/storage";
 import { httpsCallable } from "firebase/functions";
-import { auth, db, functions, storage, googleProvider } from "./firebase";
+import { auth, db, functions, storage, googleProvider, appleProvider } from "./firebase";
 import { applySharedDriveClientId, deleteDriveFile } from "./drive";
 import { playNotificationChime } from "./notifySound";
 import type {
@@ -1014,6 +1015,52 @@ export function initAuth() {
 
 export async function signInWithGoogle() {
   await signInWithPopup(auth(), googleProvider);
+}
+
+function appleAuthMessage(e: unknown): string {
+  const code = (e as { code?: string } | null)?.code ?? "";
+  const message = (e as { message?: string } | null)?.message ?? "";
+  if (code === "auth/account-exists-with-different-credential" || code === "auth/email-already-in-use") {
+    return "Bu e-posta adresiyle zaten bir Ruhsat360 hesabınız var. Önce Google veya şifrenizle giriş yapın, ardından Profilim sayfasından Apple hesabınızı bağlayın.";
+  }
+  if (code === "auth/credential-already-in-use") {
+    return "Bu Apple hesabı başka bir Ruhsat360 hesabına bağlı.";
+  }
+  if (code === "auth/popup-blocked" || /popup/i.test(message)) {
+    return "Giriş penceresi engellendi. Tarayıcı ayarlarından açılır pencereye izin verin.";
+  }
+  return "Apple ile işlem tamamlanamadı: " + message;
+}
+
+export function isAuthPopupCancelled(e: unknown): boolean {
+  const code = (e as { code?: string } | null)?.code ?? "";
+  return code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request";
+}
+
+export async function signInWithApple() {
+  try {
+    await signInWithPopup(auth(), appleProvider);
+  } catch (e) {
+    if (isAuthPopupCancelled(e)) return;
+    throw new Error(appleAuthMessage(e));
+  }
+}
+
+// Oturumdaki hesaba bağlı giriş sağlayıcıları ("password", "google.com", "apple.com").
+export function linkedProviders(): string[] {
+  return auth().currentUser?.providerData.map((p) => p.providerId) ?? [];
+}
+
+export async function linkAppleAccount() {
+  const user = auth().currentUser;
+  if (!user) throw new Error("Oturum bulunamadı.");
+  try {
+    await linkWithPopup(user, appleProvider);
+  } catch (e) {
+    if (isAuthPopupCancelled(e)) return;
+    if ((e as { code?: string }).code === "auth/provider-already-linked") return;
+    throw new Error(appleAuthMessage(e));
+  }
 }
 
 export async function signOutUser() {

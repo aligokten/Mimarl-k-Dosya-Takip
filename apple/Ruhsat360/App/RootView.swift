@@ -21,7 +21,8 @@ struct RootView: View {
                     title: "Ofis kaydı bulunamadı",
                     message: "\(email) hesabı henüz bir Ruhsat360 ofisine bağlı değil. "
                         + "Ofisinize davet edildiyseniz ilk girişinizi panel.ruhsat360.com üzerinden yapın; "
-                        + "ardından uygulamayı kullanabilirsiniz."
+                        + "ardından uygulamayı kullanabilirsiniz.",
+                    showsDelete: true
                 )
             case .inactive(let officeName):
                 // App Store kuralları gereği burada satın almaya yönlendiren
@@ -51,6 +52,9 @@ struct StatusView: View {
     let title: String
     let message: String
     var showsRetry = false
+    /// Ofise bağlı olmayan hesap da uygulamadan silinebilmeli (App Store 5.1.1(v)).
+    var showsDelete = false
+    @State private var showDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -69,6 +73,15 @@ struct StatusView: View {
             }
             Button("Çıkış Yap") { session.signOut() }
                 .buttonStyle(.brandSecondary)
+            if showsDelete {
+                Button("Bu hesabı sil", role: .destructive) { showDelete = true }
+                    .font(.brand(.footnote, weight: .medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+            }
+        }
+        .sheet(isPresented: $showDelete) {
+            DeleteAccountView()
         }
         .glassCard(cornerRadius: 28, padding: 28)
         .frame(maxWidth: 460)

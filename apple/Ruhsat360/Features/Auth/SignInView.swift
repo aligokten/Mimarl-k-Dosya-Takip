@@ -1,7 +1,9 @@
 import SwiftUI
+import AuthenticationServices
 
 struct SignInView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(\.colorScheme) private var colorScheme
     @State private var email = ""
     @State private var password = ""
     @State private var busy = false
@@ -61,10 +63,20 @@ struct SignInView: View {
                     Rectangle().fill(Brand.hairline).frame(height: 1)
                 }
 
-                Text("Ofis yöneticisiyseniz Google ile girin")
+                Text("Ofis yöneticisiyseniz Apple veya Google ile girin")
                     .font(.brand(.footnote))
                     .foregroundStyle(Brand.muted)
                     .frame(maxWidth: .infinity)
+
+                SignInWithAppleButton(.signIn) { request in
+                    session.prepareAppleRequest(request)
+                } onCompletion: { result in
+                    run { _ = try await session.completeApple(result, mode: .signIn) }
+                }
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .frame(height: 46)
+                .clipShape(Capsule())
+                .disabled(busy)
 
                 Button(action: signInWithGoogle) {
                     HStack(spacing: 8) {
@@ -109,6 +121,8 @@ struct SignInView: View {
         Task {
             do {
                 try await action()
+            } catch is SessionStore.AppleCancelled {
+                // Kullanıcı vazgeçti.
             } catch {
                 errorMessage = error.localizedDescription
             }
