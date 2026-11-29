@@ -461,7 +461,9 @@ service cloud.firestore {
         allow read, create, update: if hasOfficeAccess(officeId) || isPlatformAdmin();
         allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
 
-        match /{rest=**} {
+        // Alt koleksiyonlar (activities). {rest=**} tek başına kullanılmaz:
+        // rules v2'de sıfır segmenti de eşleyip proje belgesini silmeye açardı.
+        match /{sub}/{rest=**} {
           allow read, write: if hasOfficeAccess(officeId) || isPlatformAdmin();
         }
       }
