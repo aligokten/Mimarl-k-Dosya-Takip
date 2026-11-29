@@ -117,6 +117,37 @@ service cloud.firestore {
         );
     }
 
+    function myMemberPath(officeId) {
+      return /databases/$(database)/documents/offices/$(officeId)/members/$(request.auth.uid);
+    }
+
+    // Ofis yöneticisi: ofis sahibi ya da rolü ADMIN olan aktif üye.
+    function isOfficeAdmin(officeId) {
+      return hasOfficeAccess(officeId) &&
+        (isOfficeOwner(officeId) || get(myMemberPath(officeId)).data.role == 'ADMIN');
+    }
+
+    // Güncellemede verilen alanlardan herhangi biri değişiyor mu?
+    function changesAny(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
+    }
+
+    // Davetle üye olurken seçilen rol, davetteki rolle aynı olmalı
+    // (davette rol yoksa varsayılan EMPLOYEE).
+    function inviteRoleMatches(officeId) {
+      let email = request.auth.token.email;
+      let role = request.resource.data.get('role', 'EMPLOYEE');
+      return (
+          exists(officeEmployeeInvitePathForEmail(officeId, email)) &&
+          get(officeEmployeeInvitePathForEmail(officeId, email)).data.get('role', 'EMPLOYEE') == role
+        ) ||
+        (
+          exists(employeeInvitePathForEmail(email)) &&
+          get(employeeInvitePathForEmail(email)).data.officeId == officeId &&
+          get(employeeInvitePathForEmail(email)).data.get('role', 'EMPLOYEE') == role
+        );
+    }
+
     function isOfficeOwner(officeId) {
       return signedIn() &&
         exists(/databases/$(database)/documents/offices/$(officeId)) &&
@@ -169,10 +200,6 @@ service cloud.firestore {
     }
 
     match /chat/{id} {
-      allow read, write: if isLegacyMember();
-    }
-
-    match /todos/{id} {
       allow read, write: if isLegacyMember();
     }
 
@@ -232,7 +259,8 @@ service cloud.firestore {
     }
 
     match /platformInvites/{email} {
-      allow get: if signedIn();
+      allow get: if isPlatformAdmin() ||
+        (signedIn() && request.auth.token.email == email);
       allow list: if isPlatformAdmin();
       allow create, update, delete: if isPlatformAdmin();
     }
@@ -241,25 +269,29 @@ service cloud.firestore {
       allow read, create, update, delete: if isPlatformAdmin();
     }
 
-    // Müşteri Takip Linki: girişsiz (herkese açık) salt-okunur takip
-    // kopyaları. Okuma herkese açıktır (link bilen görür); yazma/silme
-    // yalnızca ilgili ofisin erişimi olan üyesi (veya platform yöneticisi)
-    // tarafından yapılabilir. Sanitize edilmiş, hassas veri içermeyen
-    // özet alanlar burada tutulur.
-    match /publicShares/{token} {
-      allow read: if true;
-      allow create, update: if isPlatformAdmin() ||
-        hasOfficeAccess(request.resource.data.officeId);
-      allow delete: if isPlatformAdmin() ||
-        hasOfficeAccess(resource.data.officeId);
-    }
+   match /publicShares/{token} {
+      // Yalnızca token ile tek kayıt okunabilir; listeleme kapalı.
+ 			allow get: if true;
+  		allow create, update: if isPlatformAdmin() ||
+    hasOfficeAccess(request.resource.data.officeId);
+ 			allow delete: if isPlatformAdmin() ||
+    hasOfficeAccess(resource.data.officeId);
+}
 
-    match /offices/{officeId} {
+   match /offices/{officeId} {
       allow read: if hasOfficeMembership(officeId) || isPlatformAdmin();
 
       allow create: if canCreateNewOffice();
 
-      allow update, delete: if hasOfficeAccess(officeId) || isPlatformAdmin();
+      // Paket/abonelik ve sahiplik alanlarını yalnızca platform yöneticisi değiştirir.
+      allow update: if isPlatformAdmin() ||
+        (
+          hasOfficeAccess(officeId) &&
+          !changesAny(['ownerUid', 'plan', 'accessStatus', 'subscriptionStatus',
+                       'maxMembers', 'accessUntil', 'trialEndsAt'])
+        );
+
+      allow delete: if isPlatformAdmin();
 
       match /members/{uid} {
         allow read: if hasOfficeMembership(officeId) ||
@@ -283,18 +315,29 @@ service cloud.firestore {
           (
             signedIn() &&
             request.auth.uid == uid &&
-            hasEmployeeInviteForOffice(officeId)
+            hasEmployeeInviteForOffice(officeId) &&
+            inviteRoleMatches(officeId)
           );
 
+        // Rol ve kimlik alanlarını yalnızca ofis yöneticisi değiştirir;
+        // diğer üyeler ve kişinin kendisi bu alanlara dokunamaz.
         allow update: if isPlatformAdmin() ||
-          hasOfficeAccess(officeId) ||
+          isOfficeAdmin(officeId) ||
+          (
+            hasOfficeAccess(officeId) &&
+            !changesAny(['role', 'uid', 'email'])
+          ) ||
           (
             signedIn() &&
             request.auth.uid == uid &&
-            isOfficeMemberDoc(officeId)
+            isOfficeMemberDoc(officeId) &&
+            !changesAny(['role', 'uid', 'email'])
           );
 
-        allow delete: if isPlatformAdmin() || hasOfficeAccess(officeId);
+        // Üyeyi yönetici çıkarır; kişi kendisi de ayrılabilir.
+        allow delete: if isPlatformAdmin() ||
+          isOfficeAdmin(officeId) ||
+          (signedIn() && request.auth.uid == uid);
       }
 
       match /invites/{email} {
@@ -335,8 +378,13 @@ service cloud.firestore {
           );
       }
 
-      match /{document=**} {
-        allow read, write: if hasOfficeAccess(officeId) || isPlatformAdmin();
+      // Diğer tüm alt koleksiyonlar (projects, contacts, chat, ...).
+      // {document=**} kullanılmaz: rules v2'de bu desen ofis belgesinin
+      // kendisini ve members/invites/notifications'ı da kapsayıp yukarıdaki
+      // kısıtlamaları geçersiz kılıyordu.
+      match /{sub}/{rest=**} {
+        allow read, write: if !(sub in ['members', 'invites', 'notifications']) &&
+          (hasOfficeAccess(officeId) || isPlatformAdmin());
       }
     }
   }

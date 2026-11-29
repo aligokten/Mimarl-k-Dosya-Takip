@@ -1,0 +1,166 @@
+// Ruhsat360 Firestore kuralları — güvenlik testleri.
+// Çalıştırma: cd rules-test && npm install && npm test   (Java gerekir)
+import { readFileSync } from "node:fs";
+import { test, before, after, beforeEach } from "node:test";
+import {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails,
+} from "@firebase/rules-unit-testing";
+import {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs,
+} from "firebase/firestore";
+
+let env;
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: "demo-ruhsat360",
+    firestore: {
+      rules: readFileSync(new URL("./firestore.rules", import.meta.url), "utf8"),
+      host: "127.0.0.1",
+      port: 8080,
+    },
+  });
+});
+
+after(async () => env.cleanup());
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "offices/o1"), {
+      name: "Test Ofis", ownerUid: "owner", plan: "TRIAL",
+      accessStatus: "ACTIVE", subscriptionStatus: "ACTIVE", maxMembers: 10,
+    });
+    await setDoc(doc(db, "offices/o1/members/owner"), { uid: "owner", email: "owner@x.com", role: "ADMIN" });
+    await setDoc(doc(db, "offices/o1/members/emp"), { uid: "emp", email: "emp@x.com", role: "EMPLOYEE", displayName: "Emp" });
+    await setDoc(doc(db, "offices/o1/members/emp2"), { uid: "emp2", email: "emp2@x.com", role: "EMPLOYEE" });
+    await setDoc(doc(db, "offices/o1/projects/p1"), { name: "Proje 1" });
+    await setDoc(doc(db, "offices/o1/projects/p1/activities/a1"), { text: "Evrak yüklendi" });
+    await setDoc(doc(db, "offices/o1/notifications/n1"), { forUid: "emp", text: "Sana atandı", read: false });
+    await setDoc(doc(db, "offices/o1/notifications/n2"), { forUid: "emp2", text: "Sana atandı", read: false });
+    await setDoc(doc(db, "offices/o1/invites/new@x.com"), { email: "new@x.com", role: "EMPLOYEE" });
+    await setDoc(doc(db, "employeeInvites/new2@x.com"), { email: "new2@x.com", officeId: "o1", role: "EMPLOYEE" });
+    await setDoc(doc(db, "publicShares/tok1"), { officeId: "o1", projectName: "Proje 1", ada: "101", parsel: "5" });
+    await setDoc(doc(db, "platformInvites/boss@y.com"), { status: "PENDING", companyName: "Y Mimarlık" });
+    await setDoc(doc(db, "platformAdmins/padmin"), { active: true });
+  });
+});
+
+const as = (uid, email) => env.authenticatedContext(uid, { email, email_verified: true }).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
+// ---------- Mevcut akışlar çalışmaya devam etmeli ----------
+
+test("çalışan proje okur ve yazar", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertSucceeds(getDoc(doc(db, "offices/o1/projects/p1")));
+  await assertSucceeds(updateDoc(doc(db, "offices/o1/projects/p1"), { name: "Yeni ad" }));
+});
+
+test("çalışan proje aktivitesi ekler ve okur", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertSucceeds(getDoc(doc(db, "offices/o1/projects/p1/activities/a1")));
+  await assertSucceeds(setDoc(doc(db, "offices/o1/projects/p1/activities/a2"), { text: "Not eklendi" }));
+});
+
+test("çalışan kendi bildirimini okur ve okundu işaretler", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertSucceeds(getDoc(doc(db, "offices/o1/notifications/n1")));
+  await assertSucceeds(updateDoc(doc(db, "offices/o1/notifications/n1"), { read: true }));
+});
+
+test("çalışan kendi profilini günceller", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertSucceeds(updateDoc(doc(db, "offices/o1/members/emp"), { displayName: "Ali", phone: "0555" }));
+});
+
+test("ofis sahibi bir çalışanı ADMIN yapar", async () => {
+  const db = as("owner", "owner@x.com");
+  await assertSucceeds(updateDoc(doc(db, "offices/o1/members/emp"), { role: "ADMIN" }));
+});
+
+test("davetli kullanıcı (ofis daveti) davetteki rolle üye olur", async () => {
+  const db = as("new", "new@x.com");
+  await assertSucceeds(setDoc(doc(db, "offices/o1/members/new"), { uid: "new", email: "new@x.com", role: "EMPLOYEE" }));
+});
+
+test("davetli kullanıcı (employeeInvites) davetteki rolle üye olur", async () => {
+  const db = as("new2", "new2@x.com");
+  await assertSucceeds(setDoc(doc(db, "offices/o1/members/new2"), { uid: "new2", email: "new2@x.com", role: "EMPLOYEE" }));
+});
+
+test("çalışan ofisin onboarding alanını günceller", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertSucceeds(setDoc(doc(db, "offices/o1"), { onboardingHidden: true }, { merge: true }));
+});
+
+test("herkes token ile takip kaydını okur", async () => {
+  await assertSucceeds(getDoc(doc(anon(), "publicShares/tok1")));
+});
+
+test("davetli firma yöneticisi kendi platform davetini okur", async () => {
+  await assertSucceeds(getDoc(doc(as("boss", "boss@y.com"), "platformInvites/boss@y.com")));
+});
+
+test("platform yöneticisi paket bilgisini değiştirir", async () => {
+  const db = as("padmin", "padmin@ruhsat360.com");
+  await assertSucceeds(updateDoc(doc(db, "offices/o1"), { plan: "PRO", maxMembers: 20 }));
+});
+
+test("çalışan ofisten kendisi ayrılır", async () => {
+  await assertSucceeds(deleteDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp")));
+});
+
+// ---------- Kapatılan açıklar ----------
+
+test("AÇIK: çalışan kendini ADMIN yapamaz", async () => {
+  await assertFails(updateDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp"), { role: "ADMIN" }));
+});
+
+test("AÇIK: çalışan başka bir üyenin rolünü değiştiremez", async () => {
+  await assertFails(updateDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp2"), { role: "ADMIN" }));
+});
+
+test("AÇIK: davetli kullanıcı davette olmayan rolle (ADMIN) üye olamaz", async () => {
+  const db = as("new", "new@x.com");
+  await assertFails(setDoc(doc(db, "offices/o1/members/new"), { uid: "new", email: "new@x.com", role: "ADMIN" }));
+});
+
+test("AÇIK: çalışan paket/abonelik alanlarını değiştiremez", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertFails(updateDoc(doc(db, "offices/o1"), { accessStatus: "ACTIVE", plan: "PRO" }));
+  await assertFails(updateDoc(doc(db, "offices/o1"), { maxMembers: 999 }));
+  await assertFails(updateDoc(doc(db, "offices/o1"), { ownerUid: "emp" }));
+});
+
+test("AÇIK: ofis sahibi bile paket alanlarını kendisi değiştiremez", async () => {
+  await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1"), { maxMembers: 999 }));
+});
+
+test("AÇIK: üye ofisi silemez", async () => {
+  await assertFails(deleteDoc(doc(as("owner", "owner@x.com"), "offices/o1")));
+});
+
+test("AÇIK: takip kayıtları listelenemez", async () => {
+  await assertFails(getDocs(collection(anon(), "publicShares")));
+  await assertFails(getDocs(collection(as("emp", "emp@x.com"), "publicShares")));
+});
+
+test("AÇIK: başkasının platform davetini okuyamaz", async () => {
+  await assertFails(getDoc(doc(as("rnd", "random@z.com"), "platformInvites/boss@y.com")));
+});
+
+test("AÇIK: çalışan başkasının bildirimini okuyamaz", async () => {
+  await assertFails(getDoc(doc(as("emp", "emp@x.com"), "offices/o1/notifications/n2")));
+});
+
+test("AÇIK: ofis dışı kullanıcı projeye erişemez", async () => {
+  await assertFails(getDoc(doc(as("rnd", "random@z.com"), "offices/o1/projects/p1")));
+});
+
+test("AÇIK: çalışan başka bir üyeyi ofisten çıkaramaz", async () => {
+  await assertFails(deleteDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp2")));
+});
