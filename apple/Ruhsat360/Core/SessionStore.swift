@@ -96,8 +96,9 @@ final class SessionStore {
             self.office = office
             self.member = Member(uid: user.uid, data: memberData)
             if office.isActive {
-                self.officeData.start(officeId: officeId)
+                self.officeData.start(officeId: officeId, uid: user.uid)
                 phase = .ready
+                Task { await PushManager.shared.enable(for: user.uid) }
             } else {
                 self.officeData.stop()
                 phase = .inactive(officeName: office.name)
@@ -180,9 +181,13 @@ final class SessionStore {
     }
 
     func signOut() {
-        officeData.stop()
-        GIDSignIn.sharedInstance.signOut()
-        try? Auth.auth().signOut()
+        Task {
+            // Cihaz kaydı, oturum hâlâ açıkken silinmeli (kurallar gereği).
+            await PushManager.shared.disable()
+            officeData.stop()
+            GIDSignIn.sharedInstance.signOut()
+            try? Auth.auth().signOut()
+        }
     }
 
     // MARK: - Şifre değiştirme

@@ -13,12 +13,15 @@ final class OfficeStore {
     private(set) var projects: [Project] = []
     private(set) var serviceTypes: [String: ServiceType] = [:]
     private(set) var contacts: [String: Contact] = [:]
+    private(set) var notifications: [AppNotification] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
 
     @ObservationIgnored private var listeners: [ListenerRegistration] = []
 
-    func start(officeId: String) {
+    var unreadCount: Int { notifications.filter { !$0.read }.count }
+
+    func start(officeId: String, uid: String) {
         guard self.officeId != officeId else { return }
         stop()
         self.officeId = officeId
@@ -50,6 +53,21 @@ final class OfficeStore {
             }
         })
 
+        // Kullanıcının bildirimleri (web ile aynı sorgu; sıralama istemcide).
+        listeners.append(office.collection("notifications")
+            .whereField("forUid", isEqualTo: uid)
+            .addSnapshotListener { [weak self] snapshot, _ in
+                guard let docs = snapshot?.documents else { return }
+                let list = docs
+                    .map { AppNotification(id: $0.documentID, data: $0.data()) }
+                    .sorted { $0.at > $1.at }
+                Task { @MainActor in
+                    guard let self, self.officeId == officeId else { return }
+                    self.notifications = list
+                    PushManager.shared.setBadge(list.filter { !$0.read }.count)
+                }
+            })
+
         listeners.append(office.collection("contacts").addSnapshotListener { [weak self] snapshot, _ in
             guard let docs = snapshot?.documents else { return }
             let map = Dictionary(
@@ -70,6 +88,7 @@ final class OfficeStore {
         projects = []
         serviceTypes = [:]
         contacts = [:]
+        notifications = []
         projectsLoaded = false
         errorMessage = nil
     }
@@ -86,6 +105,30 @@ final class OfficeStore {
 
     func percent(of project: Project) -> Int {
         project.percent(serviceTypes: serviceTypes)
+    }
+
+    // MARK: - Bildirimler (doğrudan Firestore; kurallar yalnızca sahibine izin verir)
+
+    func markRead(_ notification: AppNotification) {
+        guard let officeId, !notification.read else { return }
+        Firestore.firestore()
+            .collection("offices").document(officeId)
+            .collection("notifications").document(notification.id)
+            .updateData(["read": true])
+    }
+
+    func markAllRead() {
+        guard let officeId else { return }
+        let unread = notifications.filter { !$0.read }
+        guard !unread.isEmpty else { return }
+        let db = Firestore.firestore()
+        let batch = db.batch()
+        for item in unread {
+            batch.updateData(["read": true], forDocument: db
+                .collection("offices").document(officeId)
+                .collection("notifications").document(item.id))
+        }
+        batch.commit()
     }
 
     /// Kişiler, Türkçe alfabetik sırada.

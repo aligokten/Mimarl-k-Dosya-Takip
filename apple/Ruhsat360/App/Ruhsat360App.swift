@@ -4,6 +4,11 @@ import GoogleSignIn
 
 @main
 struct Ruhsat360App: App {
+    #if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #elseif canImport(AppKit)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #endif
     @State private var session: SessionStore
 
     init() {
@@ -11,6 +16,7 @@ struct Ruhsat360App: App {
         if let clientID = FirebaseApp.app()?.options.clientID {
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
         }
+        PushManager.shared.configure()
         _session = State(initialValue: SessionStore())
     }
 

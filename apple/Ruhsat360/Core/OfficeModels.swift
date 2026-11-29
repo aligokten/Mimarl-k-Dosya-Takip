@@ -351,6 +351,45 @@ struct Project: Identifiable {
     }
 }
 
+/// offices/{id}/notifications/{id} — web panelindeki AppNotification.
+struct AppNotification: Identifiable {
+    let id: String
+    let kind: String?
+    let projectId: String?
+    let projectName: String?
+    let text: String
+    let byName: String
+    let read: Bool
+    let at: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        kind = field(data, "kind")
+        projectId = field(data, "projectId")
+        projectName = field(data, "projectName")
+        text = field(data, "text") ?? ""
+        byName = field(data, "byName") ?? ""
+        read = data["read"] as? Bool ?? false
+        at = field(data, "at") ?? ""
+    }
+
+    var title: String {
+        switch kind {
+        case "IZIN": return "İzin"
+        case "HATIRLATMA": return "Hatırlatma"
+        default: return projectName ?? "Bildirim"
+        }
+    }
+
+    var icon: String {
+        switch kind {
+        case "IZIN": return "calendar.badge.clock"
+        case "HATIRLATMA": return "alarm"
+        default: return "folder"
+        }
+    }
+}
+
 /// offices/{id}/projects/{id}/activities/{id}
 struct ActivityItem: Identifiable {
     let id: String
