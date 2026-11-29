@@ -455,12 +455,28 @@ service cloud.firestore {
           );
       }
 
-      // Diğer tüm alt koleksiyonlar (projects, contacts, chat, ...).
+      // Projeler ve kişiler: tüm üyeler okur, ekler ve düzenler; silme yalnızca
+      // yöneticide (ürün kararı, 30 Kasım 2026).
+      match /projects/{projectId} {
+        allow read, create, update: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
+
+        match /{rest=**} {
+          allow read, write: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        }
+      }
+
+      match /contacts/{contactId} {
+        allow read, create, update: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
+      }
+
+      // Diğer tüm alt koleksiyonlar (chat, serviceTypes, docTemplates, ...).
       // {document=**} kullanılmaz: rules v2'de bu desen ofis belgesinin
       // kendisini ve members/invites/notifications'ı da kapsayıp yukarıdaki
       // kısıtlamaları geçersiz kılıyordu.
       match /{sub}/{rest=**} {
-        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests']) &&
+        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts']) &&
           (hasOfficeAccess(officeId) || isPlatformAdmin());
       }
     }

@@ -954,7 +954,8 @@ async function requireOfficeMember(request, officeId) {
     cleanText(request.auth.token.name, 120) ||
     cleanEmail(request.auth.token.email) ||
     "Bilinmeyen";
-  return { uid, name, office, officeRef };
+  const isAdmin = member.role === "ADMIN" || office.ownerUid === uid;
+  return { uid, name, office, officeRef, isAdmin };
 }
 
 // Web: buildPublicShare ile aynı içerik (yalnızca güvenli/özet alanlar).
@@ -1005,46 +1006,10 @@ function buildPublicShareData(project, serviceTypes, officeId, officeName, token
   return share;
 }
 
-// Güncellemeden sonraki ortak işler: hareket kaydı, bildirim, takip kopyası.
-async function afterProjectChange({ officeRef, officeId, office, who, project, type, text }) {
-  const at = new Date().toISOString();
-  const payload = {
-    projectId: project.id,
-    type,
-    text,
-    byUid: who.uid,
-    byName: who.name,
-    at,
-  };
-  if (project.name) payload.projectName = project.name;
-
-  const batch = db.batch();
-  batch.set(officeRef.collection("projects").doc(project.id).collection("activities").doc(), {
-    ...payload,
-    ts: FieldValue.serverTimestamp(),
-  });
-  batch.set(officeRef.collection("activity").doc(), {
-    ...payload,
-    ts: FieldValue.serverTimestamp(),
-  });
-
-  const targets = new Set(project.memberIds || []);
-  targets.delete(who.uid);
-  for (const forUid of targets) {
-    batch.set(officeRef.collection("notifications").doc(), {
-      forUid,
-      projectId: project.id,
-      projectName: project.name,
-      text,
-      byName: who.name,
-      byUid: who.uid,
-      read: false,
-      at,
-    });
-  }
-  await batch.commit();
-
-  if (project.shareEnabled && project.shareToken) {
+// Müşteri takip sayfasının (publicShares) güncel kopyası.
+async function syncPublicShare({ officeRef, officeId, office, project }) {
+  if (!project.shareEnabled || !project.shareToken) return;
+  {
     try {
       const typesSnap = await officeRef.collection("serviceTypes").get();
       const serviceTypes = {};
@@ -1066,6 +1031,48 @@ async function afterProjectChange({ officeRef, officeId, office, who, project, t
       console.error("Takip kopyası güncellenemedi:", officeId, project.id, err);
     }
   }
+}
+
+// Güncellemeden sonraki ortak işler: hareket kaydı, bildirim, takip kopyası.
+async function afterProjectChange({ officeRef, officeId, office, who, project, type, text, notify = true }) {
+  const at = new Date().toISOString();
+  const payload = {
+    projectId: project.id,
+    type,
+    text,
+    byUid: who.uid,
+    byName: who.name,
+    at,
+  };
+  if (project.name) payload.projectName = project.name;
+
+  const batch = db.batch();
+  batch.set(officeRef.collection("projects").doc(project.id).collection("activities").doc(), {
+    ...payload,
+    ts: FieldValue.serverTimestamp(),
+  });
+  batch.set(officeRef.collection("activity").doc(), {
+    ...payload,
+    ts: FieldValue.serverTimestamp(),
+  });
+
+  const targets = new Set(notify ? project.memberIds || [] : []);
+  targets.delete(who.uid);
+  for (const forUid of targets) {
+    batch.set(officeRef.collection("notifications").doc(), {
+      forUid,
+      projectId: project.id,
+      projectName: project.name,
+      text,
+      byName: who.name,
+      byUid: who.uid,
+      read: false,
+      at,
+    });
+  }
+  await batch.commit();
+
+  await syncPublicShare({ officeRef, officeId, office, project });
 }
 
 exports.setProjectStage = onCall(PROJECT_REGION, async (request) => {
@@ -1823,3 +1830,319 @@ exports.prepareAppReviewDemo = onCall(
     return { email: DEMO_EMAIL, password, officeId: DEMO_OFFICE_ID };
   }
 );
+
+// ---------------------------------------------------------------------------
+// Proje işlemleri (native uygulama) — web panelindeki patchProject ile aynı
+// alanlar, hareket metinleri ve bildirimler. Tek fonksiyon, `action` ile.
+// ---------------------------------------------------------------------------
+
+const PROJECT_STATUSES = ["DEVAM_EDIYOR", "TAMAMLANDI", "DURDURULDU"];
+const PROJECT_PRIORITIES = ["DUSUK", "ORTA", "YUKSEK"];
+const DOCUMENT_KINDS = ["DIJITAL", "FIZIKSEL", "IKISI_DE"];
+const STATUS_LABELS = { DEVAM_EDIYOR: "Devam Ediyor", TAMAMLANDI: "Tamamlandı", DURDURULDU: "Durduruldu" };
+const PROJECT_INFO_FIELDS = {
+  name: 200, clientId: 200, landOwnerId: 200, contractorId: 200,
+  province: 80, district: 80, neighborhood: 120, ada: 40, parsel: 40, pafta: 40,
+  address: 500, notes: 5000,
+};
+
+function isDateString(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+// Bilgi alanlarını temizler: boş değer alanı siler (FieldValue.delete).
+function cleanProjectInfo(input, { forCreate }) {
+  const out = {};
+  for (const [key, max] of Object.entries(PROJECT_INFO_FIELDS)) {
+    if (!(key in input)) continue;
+    const raw = input[key];
+    const value = key === "notes" ? String(raw || "").trim().slice(0, max) : cleanText(raw, max);
+    if (value) out[key] = value;
+    else if (!forCreate) out[key] = FieldValue.delete();
+  }
+  if ("priority" in input) {
+    if (input.priority && !PROJECT_PRIORITIES.includes(input.priority)) {
+      throw new HttpsError("invalid-argument", "Geçersiz öncelik.");
+    }
+    if (input.priority) out.priority = input.priority;
+    else if (!forCreate) out.priority = FieldValue.delete();
+  }
+  return out;
+}
+
+exports.projectAction = onCall(PROJECT_REGION, async (request) => {
+  const data = request.data || {};
+  const officeId = cleanText(data.officeId, 200);
+  const action = cleanText(data.action, 40);
+  const { uid, name, office, officeRef, isAdmin } = await requireOfficeMember(request, officeId);
+  const who = { uid, name };
+  const nowIso = new Date().toISOString();
+
+  // --- Yeni proje ---
+  if (action === "create") {
+    const info = cleanProjectInfo(data.project || {}, { forCreate: true });
+    if (!info.name) throw new HttpsError("invalid-argument", "Proje adı gerekli.");
+    if (!info.clientId) throw new HttpsError("invalid-argument", "Müşteri seçilmeli.");
+    const typeIds = Array.isArray(data.serviceTypeIds) ? data.serviceTypeIds.slice(0, 20).map((v) => cleanText(v, 200)) : [];
+    const typesSnap = await officeRef.collection("serviceTypes").get();
+    const known = new Set(typesSnap.docs.map((d) => d.id));
+    const services = typeIds.filter((id) => known.has(id)).map((serviceTypeId) => ({
+      id: crypto.randomUUID(),
+      serviceTypeId,
+      status: "DEVAM_EDIYOR",
+      completedStageIds: [],
+    }));
+    const projectRef = officeRef.collection("projects").doc();
+    const project = {
+      ...info,
+      id: projectRef.id,
+      status: "DEVAM_EDIYOR",
+      services,
+      documents: [],
+      noteList: [],
+      memberIds: [uid],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await projectRef.set(project);
+    await afterProjectChange({
+      officeRef, officeId, office, who, project,
+      type: "PROJE_OLUSTURULDU", text: `${name} projeyi oluşturdu`, notify: false,
+    });
+    return { projectId: projectRef.id };
+  }
+
+  const projectId = cleanText(data.projectId, 200);
+  if (!projectId) throw new HttpsError("invalid-argument", "Proje bilgisi eksik.");
+  const projectRef = officeRef.collection("projects").doc(projectId);
+
+  // --- Silme (yalnızca yönetici) ---
+  if (action === "delete") {
+    if (!isAdmin) throw new HttpsError("permission-denied", "Projeyi yalnızca yönetici silebilir.");
+    const snap = await projectRef.get();
+    if (!snap.exists) return { deleted: false };
+    const token = snap.get("shareToken");
+    await db.recursiveDelete(projectRef);
+    if (token) {
+      const share = await db.collection("publicShares").doc(token).get();
+      if (share.exists && share.get("officeId") === officeId) await share.ref.delete();
+    }
+    try {
+      await admin.storage().bucket().deleteFiles({ prefix: `offices/${officeId}/projects/${projectId}/` });
+    } catch (err) {
+      console.warn("Proje dosyaları silinemedi", projectId, err && err.message);
+    }
+    return { deleted: true };
+  }
+
+  // Diğer işlemler: projeyi işlem içinde oku, değiştir, yaz.
+  const memberIdsToCheck = action === "setMembers" && Array.isArray(data.memberIds)
+    ? data.memberIds.slice(0, 50).map((v) => cleanText(v, 200)).filter(Boolean)
+    : [];
+  const authorIdsToCheck = action === "setAuthors" && Array.isArray(data.authorIds)
+    ? data.authorIds.slice(0, 50).map((v) => cleanText(v, 200)).filter(Boolean)
+    : [];
+  const [memberDocs, authorDocs, typesSnap] = await Promise.all([
+    Promise.all(memberIdsToCheck.map((id) => officeRef.collection("members").doc(id).get())),
+    Promise.all(authorIdsToCheck.map((id) => officeRef.collection("professionals").doc(id).get())),
+    officeRef.collection("serviceTypes").get(),
+  ]);
+  const serviceTypes = {};
+  typesSnap.forEach((d) => { serviceTypes[d.id] = d.data(); });
+  const typeName = (service) => (serviceTypes[service.serviceTypeId] || {}).name || "Hizmet";
+
+  let storagePathToDelete = null;
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(projectRef);
+    if (!snap.exists) throw new HttpsError("not-found", "Proje bulunamadı.");
+    const current = { id: snap.id, ...snap.data() };
+    const services = Array.isArray(current.services) ? current.services : [];
+    const documents = Array.isArray(current.documents) ? current.documents : [];
+    const noteList = Array.isArray(current.noteList) ? current.noteList : [];
+    let patch = {};
+    let activity = null;
+
+    switch (action) {
+      case "updateInfo": {
+        patch = cleanProjectInfo(data.project || {}, { forCreate: false });
+        if ("name" in patch && !(typeof patch.name === "string")) {
+          throw new HttpsError("invalid-argument", "Proje adı boş olamaz.");
+        }
+        if ("clientId" in patch && !(typeof patch.clientId === "string")) {
+          throw new HttpsError("invalid-argument", "Müşteri seçilmeli.");
+        }
+        activity = { type: "PROJE_GUNCELLENDI", text: "Proje bilgileri güncellendi", notify: false };
+        break;
+      }
+      case "setStatus": {
+        if (!PROJECT_STATUSES.includes(data.status)) throw new HttpsError("invalid-argument", "Geçersiz durum.");
+        if (current.status === data.status) return { project: current, changed: false };
+        patch = { status: data.status };
+        activity = {
+          type: "DURUM_DEGISTI",
+          text: `Proje durumu "${STATUS_LABELS[data.status]}" olarak güncellendi`,
+          notify: true,
+        };
+        break;
+      }
+      case "setPriority": {
+        if (data.priority && !PROJECT_PRIORITIES.includes(data.priority)) {
+          throw new HttpsError("invalid-argument", "Geçersiz öncelik.");
+        }
+        patch = { priority: data.priority || FieldValue.delete() };
+        break;
+      }
+      case "setMembers": {
+        const valid = memberDocs.filter((d) => d.exists).map((d) => d.id);
+        const before = new Set(current.memberIds || []);
+        const added = memberDocs.filter((d) => d.exists && !before.has(d.id));
+        patch = { memberIds: valid };
+        if (added.length > 0) {
+          const names = added.map((d) => cleanText(d.get("displayName"), 120) || cleanEmail(d.get("email")) || "Üye");
+          activity = { type: "GOREVLI_ATANDI", text: `${names.join(", ")} projeye görevli olarak eklendi`, notify: true };
+        }
+        break;
+      }
+      case "setAuthors": {
+        const valid = authorDocs.filter((d) => d.exists);
+        const before = new Set(current.authorIds || []);
+        const added = valid.filter((d) => !before.has(d.id));
+        patch = { authorIds: valid.map((d) => d.id) };
+        if (added.length > 0) {
+          const names = added.map((d) => cleanText(d.get("name"), 120) || "Uzman");
+          activity = { type: "PROJE_GUNCELLENDI", text: `${names.join(", ")} projeye müellif olarak eklendi`, notify: false };
+        }
+        break;
+      }
+      case "addService": {
+        const serviceTypeId = cleanText(data.serviceTypeId, 200);
+        if (!serviceTypes[serviceTypeId]) throw new HttpsError("invalid-argument", "Hizmet türü bulunamadı.");
+        const service = { id: crypto.randomUUID(), serviceTypeId, status: "DEVAM_EDIYOR", completedStageIds: [] };
+        if (isDateString(data.targetDate)) service.targetDate = data.targetDate;
+        patch = { services: [...services, service] };
+        activity = { type: "HIZMET_EKLENDI", text: `${typeName(service)} hizmeti eklendi`, notify: true };
+        break;
+      }
+      case "updateService": {
+        const serviceId = cleanText(data.serviceId, 200);
+        const index = services.findIndex((s) => s.id === serviceId);
+        if (index < 0) throw new HttpsError("not-found", "Hizmet bulunamadı.");
+        const next = { ...services[index] };
+        if ("status" in data) {
+          if (!PROJECT_STATUSES.includes(data.status)) throw new HttpsError("invalid-argument", "Geçersiz durum.");
+          if (next.status !== data.status) {
+            next.status = data.status;
+            activity = { type: "DURUM_DEGISTI", text: `${typeName(next)} durumu "${STATUS_LABELS[data.status]}" oldu`, notify: true };
+          }
+        }
+        if ("targetDate" in data) {
+          if (isDateString(data.targetDate)) next.targetDate = data.targetDate;
+          else delete next.targetDate;
+        }
+        const list = [...services];
+        list[index] = next;
+        patch = { services: list };
+        break;
+      }
+      case "removeService": {
+        const serviceId = cleanText(data.serviceId, 200);
+        const service = services.find((s) => s.id === serviceId);
+        if (!service) return { project: current, changed: false };
+        patch = { services: services.filter((s) => s.id !== serviceId) };
+        activity = { type: "HIZMET_KALDIRILDI", text: `${typeName(service)} hizmeti kaldırıldı`, notify: true };
+        break;
+      }
+      case "updateDocument": {
+        const documentId = cleanText(data.documentId, 200);
+        const index = documents.findIndex((d) => d.id === documentId);
+        if (index < 0) throw new HttpsError("not-found", "Evrak bulunamadı.");
+        const next = { ...documents[index] };
+        if ("name" in data) {
+          const docName = cleanText(data.name, 200);
+          if (!docName) throw new HttpsError("invalid-argument", "Evrak adı boş olamaz.");
+          next.name = docName;
+        }
+        if ("kind" in data) {
+          if (!DOCUMENT_KINDS.includes(data.kind)) throw new HttpsError("invalid-argument", "Geçersiz evrak türü.");
+          next.kind = data.kind;
+        }
+        if ("physicalLocation" in data) {
+          const place = cleanText(data.physicalLocation, 200);
+          if (place) next.physicalLocation = place;
+          else delete next.physicalLocation;
+        }
+        if ("expiryDate" in data) {
+          if (isDateString(data.expiryDate)) next.expiryDate = data.expiryDate;
+          else delete next.expiryDate;
+        }
+        const list = [...documents];
+        list[index] = next;
+        patch = { documents: list };
+        break;
+      }
+      case "deleteDocument": {
+        const documentId = cleanText(data.documentId, 200);
+        const target = documents.find((d) => d.id === documentId);
+        if (!target) return { project: current, changed: false };
+        patch = { documents: documents.filter((d) => d.id !== documentId) };
+        const prefix = `offices/${officeId}/projects/${projectId}/documents/`;
+        if (typeof target.storagePath === "string" && target.storagePath.startsWith(prefix)) {
+          storagePathToDelete = target.storagePath;
+        }
+        activity = { type: "EVRAK_SILINDI", text: `"${target.name || "Evrak"}" evrakı silindi`, notify: false };
+        break;
+      }
+      case "updateNote":
+      case "deleteNote": {
+        const noteId = cleanText(data.noteId, 200);
+        const index = noteList.findIndex((n) => n.id === noteId);
+        if (index < 0) throw new HttpsError("not-found", "Not bulunamadı.");
+        if (noteList[index].authorUid !== uid && !isAdmin) {
+          throw new HttpsError("permission-denied", "Notu yalnızca yazan kişi veya yönetici değiştirebilir.");
+        }
+        if (action === "deleteNote") {
+          patch = { noteList: noteList.filter((n) => n.id !== noteId) };
+        } else {
+          const text = String(data.text || "").trim().slice(0, 5000);
+          if (!text) throw new HttpsError("invalid-argument", "Not boş olamaz.");
+          const list = [...noteList];
+          list[index] = { ...list[index], text, editedAt: nowIso };
+          patch = { noteList: list };
+        }
+        break;
+      }
+      default:
+        throw new HttpsError("invalid-argument", "Bilinmeyen işlem.");
+    }
+
+    patch.updatedAt = nowIso;
+    tx.update(projectRef, patch);
+    const merged = { ...current };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value instanceof FieldValue) delete merged[key];
+      else merged[key] = value;
+    }
+    return { project: merged, changed: true, activity };
+  });
+
+  if (storagePathToDelete) {
+    try {
+      await admin.storage().bucket().file(storagePathToDelete).delete({ ignoreNotFound: true });
+    } catch (err) {
+      console.warn("Evrak dosyası silinemedi", storagePathToDelete, err && err.message);
+    }
+  }
+
+  if (result.changed) {
+    if (result.activity) {
+      await afterProjectChange({
+        officeRef, officeId, office, who, project: result.project,
+        type: result.activity.type, text: result.activity.text, notify: result.activity.notify,
+      });
+    } else {
+      // Hareket kaydı olmayan değişiklikte de takip kopyası güncel tutulur.
+      await syncPublicShare({ officeRef, officeId, office, project: result.project });
+    }
+  }
+  return { changed: result.changed };
+});

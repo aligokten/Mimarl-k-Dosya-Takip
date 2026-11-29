@@ -356,3 +356,18 @@ test("AÇIK (M6): başkası adına ya da dış alıcıya bildirim yazılamaz", a
   await assertFails(setDoc(doc(db, "offices/o1/notifications/x4"), { ...ok, text: "x".repeat(600) }));
   await assertFails(setDoc(doc(db, "offices/o1/notifications/x5"), { ...ok, link: "https://kotu.example" }));
 });
+
+test("proje ve kişi silme yalnızca yöneticide; çalışan ekler ve düzenler", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/contacts/c1"), { name: "Ayşe" });
+  });
+  const emp = as("emp", "emp@x.com");
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p2"), { name: "Yeni" }));
+  await assertSucceeds(updateDoc(doc(emp, "offices/o1/contacts/c1"), { phone: "1" }));
+  await assertFails(deleteDoc(doc(emp, "offices/o1/projects/p1")));
+  await assertFails(deleteDoc(doc(emp, "offices/o1/contacts/c1")));
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p1/activities/a9"), { text: "x" }));
+  const owner = as("owner", "owner@x.com");
+  await assertSucceeds(deleteDoc(doc(owner, "offices/o1/projects/p1")));
+  await assertSucceeds(deleteDoc(doc(owner, "offices/o1/contacts/c1")));
+});
