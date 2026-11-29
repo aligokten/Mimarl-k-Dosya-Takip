@@ -89,6 +89,11 @@ targets:
             echo "error: GoogleService-Info.plist bulunamadı: $GSI (Firebase konsolundan indirip bu konuma koyun)"
             exit 1
           fi
+          BUNDLED="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist"
+          if [ ! -f "$BUNDLED" ]; then
+            echo "error: GoogleService-Info.plist uygulama paketine eklenmemiş. Dosyayı Resources klasörüne koyduktan sonra 'cd apple && xcodegen generate' komutunu yeniden çalıştırın."
+            exit 1
+          fi
           RCID=$(/usr/libexec/PlistBuddy -c "Print :REVERSED_CLIENT_ID" "$GSI")
           /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy \
