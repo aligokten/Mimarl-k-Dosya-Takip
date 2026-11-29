@@ -34,7 +34,8 @@ import {
   getDownloadURL,
   deleteObject,
 } from "firebase/storage";
-import { auth, db, storage, googleProvider } from "./firebase";
+import { httpsCallable } from "firebase/functions";
+import { auth, db, functions, storage, googleProvider } from "./firebase";
 import { applySharedDriveClientId, deleteDriveFile } from "./drive";
 import { playNotificationChime } from "./notifySound";
 import type {
@@ -1298,101 +1299,38 @@ export async function signInWithEmail(
     }
     return { ok: false, message: "Giriş yapılamadı. Bilgileri kontrol edin." };
   }
-  // Hesap yeni oluşturuldu → önce eski tek-ofis daveti, sonra SaaS ofis daveti kontrol edilir.
+  // Hesap yeni oluşturuldu → davet sunucuda (Cloud Function) geçici şifreyle
+  // doğrulanır; üyelik kaydı ve ofis dizini orada oluşturulur. Geçici şifre
+  // istemciye hiçbir zaman gönderilmez.
   try {
-    const legacyInviteSnap = await getDoc(doc(db(), "invites", email));
+    const accept = httpsCallable<
+      { password: string },
+      { officeId: string; role: MemberRole }
+    >(functions(), "acceptPasswordInvite");
+    const { data } = await accept({ password });
+    const officeId = data.officeId;
 
-    if (legacyInviteSnap.exists()) {
-      const invite = legacyInviteSnap.data() as Invite;
-
-      if (invite.tempPassword !== password) {
-        await deleteUser(cred.user).catch(() => {});
-        return { ok: false, message: "Geçici şifre hatalı." };
-      }
-
-      const me: Member = {
-        uid: cred.user.uid,
-        email,
-        displayName: invite.displayName?.trim() || email.split("@")[0],
-        role: invite.role,
-        mustChangePassword: true,
-        createdAt: now(),
-      };
-
-      await setDoc(doc(db(), "members", cred.user.uid), stripUndefined(me));
-      await deleteDoc(doc(db(), "invites", email)).catch(() => {});
-      set({ me });
-      startForMember(cred.user);
-
-      return { ok: true, message: "" };
-    }
-
-    const employeeInviteSnap = await getDoc(doc(db(), "employeeInvites", email));
-
-    if (!employeeInviteSnap.exists()) {
-      await deleteUser(cred.user).catch(() => {});
-      return {
-        ok: false,
-        message:
-          "Bu e-posta ofise davet edilmemiş. Lütfen yöneticinizle görüşün.",
-      };
-    }
-
-    const invite = employeeInviteSnap.data() as EmployeeInviteIndex;
-
-    if (invite.tempPassword !== password) {
-      await deleteUser(cred.user).catch(() => {});
-      return { ok: false, message: "Geçici şifre hatalı." };
-    }
-
-    if (!invite.officeId) {
-      await deleteUser(cred.user).catch(() => {});
-      return { ok: false, message: "Davet ofis bilgisi eksik." };
-    }
-
-    const officeId = invite.officeId;
-
-    const me: Member = {
-      uid: cred.user.uid,
-      email,
-      displayName: invite.displayName?.trim() || email.split("@")[0],
-      role: invite.role,
-      mustChangePassword: true,
-      createdAt: now(),
-    };
-
-    await setDoc(
-      doc(db(), "offices", officeId, "members", cred.user.uid),
-      stripUndefined(me)
+    const meSnap = await getDoc(
+      doc(db(), "offices", officeId, "members", cred.user.uid)
     );
-
-    await setDoc(doc(db(), "userOfficeIndex", cred.user.uid), {
-      uid: cred.user.uid,
-      email,
-      primaryOfficeId: officeId,
-      officeIds: [officeId],
-      offices: {
-        [officeId]: {
-          officeId,
-          role: invite.role,
-          status: "ACTIVE",
-        },
-      },
-      createdAt: now(),
-      updatedAt: now(),
-    });
-
-    await deleteDoc(doc(db(), "offices", officeId, "invites", email)).catch(
-      () => {}
-    );
-    await deleteDoc(doc(db(), "employeeInvites", email)).catch(() => {});
+    const me = meSnap.data() as Member;
 
     set({ me, platformOfficePreview: false });
     startForMember(cred.user, officeId);
 
     return { ok: true, message: "" };
-  } catch {
+  } catch (err) {
     await deleteUser(cred.user).catch(() => {});
+    const code = (err as { code?: string })?.code ?? "";
+    const serverMessage = (err as { message?: string })?.message ?? "";
+    if (
+      code === "functions/not-found" ||
+      code === "functions/permission-denied" ||
+      code === "functions/resource-exhausted" ||
+      code === "functions/failed-precondition"
+    ) {
+      return { ok: false, message: serverMessage };
+    }
     return { ok: false, message: "Üyelik oluşturulamadı, tekrar deneyin." };
   }
 }
@@ -1402,7 +1340,15 @@ export async function changeMyPassword(newPassword: string) {
   const u = auth().currentUser;
   if (!u) throw new Error("Oturum bulunamadı.");
   await updatePassword(u, newPassword);
-  await updateDoc(doc(db(), "members", u.uid), { mustChangePassword: false });
+  // Çok ofisli yapıda üyelik kaydı offices/{officeId}/members altındadır;
+  // eski tek ofisli kurulumda kökteki members koleksiyonu kullanılır.
+  const memberRef = currentOfficeId()
+    ? officeDoc("members", u.uid)
+    : doc(db(), "members", u.uid);
+  await updateDoc(memberRef, { mustChangePassword: false });
+  if (state.me) {
+    set({ me: { ...state.me, mustChangePassword: false } });
+  }
 }
 
 // ---- Davet (yönetici e-posta ile çalışan ekler) ----
@@ -1464,10 +1410,15 @@ export async function createInvite(
 
     await setDoc(officeDoc("invites", email), payload);
 
+    // Genel davet dizininde geçici şifre tutulmaz: bu belgeyi davetli e-posta
+    // sahibi okuyabilir. Şifre yalnızca ofis içi davette (yöneticiler görür)
+    // durur ve sunucuda kontrol edilir.
+    const { tempPassword: _tempPassword, ...indexPayload } = payload;
+    void _tempPassword;
     await setDoc(
       doc(db(), "employeeInvites", email),
       stripUndefined({
-        ...payload,
+        ...indexPayload,
         officeId,
         createdByUid: auth().currentUser?.uid,
         createdByEmail: auth().currentUser?.email || undefined,

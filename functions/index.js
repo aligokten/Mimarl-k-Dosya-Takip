@@ -1,4 +1,5 @@
-const { onRequest } = require("firebase-functions/v2/https");
+const { onRequest, onCall, HttpsError } = require("firebase-functions/v2/https");
+const crypto = require("crypto");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
@@ -622,6 +623,190 @@ exports.createWebsitePlatformInvite = onRequest(
         ok: false,
         message: "Başvuru alınamadı. Lütfen daha sonra tekrar deneyin.",
       });
+    }
+  }
+);
+
+
+// ---------------------------------------------------------------------------
+// Çalışan davetini geçici şifreyle kabul etme
+// ---------------------------------------------------------------------------
+// E-posta/şifre ile ilk kez giriş yapan çalışan, hesabını oluşturduktan sonra
+// bu fonksiyonu geçici şifreyle çağırır. Geçici şifre yalnızca sunucuda
+// kontrol edilir; istemci davet belgesini okuyamaz (Firestore kuralları
+// e-posta doğrulaması ister). Üyelik kaydı, ofis dizini ve davetin silinmesi
+// tek bir işlemde yapılır.
+
+const MAX_INVITE_ATTEMPTS = 5;
+
+function isOfficeActiveData(office) {
+  const access = office.accessStatus;
+  const sub = office.subscriptionStatus;
+  return (
+    access == null ||
+    access === "" ||
+    access === "ACTIVE" ||
+    access === "TRIAL" ||
+    sub === "ACTIVE" ||
+    sub === "TRIAL"
+  );
+}
+
+function sameSecret(a, b) {
+  const ha = crypto.createHash("sha256").update(String(a)).digest();
+  const hb = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+exports.acceptPasswordInvite = onCall(
+  { region: "europe-west1", maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    }
+
+    const uid = request.auth.uid;
+    const email = cleanEmail(request.auth.token.email);
+    const password = String((request.data && request.data.password) || "");
+
+    if (!email || !password) {
+      throw new HttpsError("invalid-argument", "E-posta ve şifre gerekli.");
+    }
+
+    const indexRef = db.collection("employeeInvites").doc(email);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const indexSnap = await tx.get(indexRef);
+
+      if (!indexSnap.exists) {
+        return { error: "not-found" };
+      }
+
+      const index = indexSnap.data() || {};
+      const officeId = cleanText(index.officeId, 200);
+
+      if (!officeId) {
+        return { error: "no-office" };
+      }
+
+      if ((index.failedAttempts || 0) >= MAX_INVITE_ATTEMPTS) {
+        return { error: "locked" };
+      }
+
+      const officeRef = db.collection("offices").doc(officeId);
+      const inviteRef = officeRef.collection("invites").doc(email);
+      const memberRef = officeRef.collection("members").doc(uid);
+      const userIndexRef = db.collection("userOfficeIndex").doc(uid);
+
+      const officeSnap = await tx.get(officeRef);
+      const inviteSnap = await tx.get(inviteRef);
+      const memberSnap = await tx.get(memberRef);
+      const userIndexSnap = await tx.get(userIndexRef);
+      const membersSnap = await tx.get(officeRef.collection("members").select());
+
+      if (!officeSnap.exists) {
+        return { error: "no-office" };
+      }
+
+      const office = officeSnap.data() || {};
+      const invite = inviteSnap.exists ? inviteSnap.data() || {} : {};
+      const tempPassword = invite.tempPassword || index.tempPassword || "";
+
+      if (!tempPassword || !sameSecret(tempPassword, password)) {
+        tx.update(indexRef, {
+          failedAttempts: admin.firestore.FieldValue.increment(1),
+          lastFailedAt: new Date().toISOString(),
+        });
+        return { error: "wrong-password" };
+      }
+
+      if (!isOfficeActiveData(office)) {
+        return { error: "inactive" };
+      }
+
+      const maxMembers = Number(office.maxMembers) || 10;
+
+      if (!memberSnap.exists && membersSnap.size >= maxMembers) {
+        return { error: "limit" };
+      }
+
+      const role = invite.role || index.role || "EMPLOYEE";
+      const displayName =
+        cleanText(invite.displayName || index.displayName, 120) ||
+        email.split("@")[0];
+      const nowIso = new Date().toISOString();
+
+      tx.set(
+        memberRef,
+        {
+          uid,
+          email,
+          displayName,
+          role,
+          mustChangePassword: true,
+          createdAt: nowIso,
+        },
+        { merge: true }
+      );
+
+      if (userIndexSnap.exists) {
+        tx.set(
+          userIndexRef,
+          {
+            primaryOfficeId: officeId,
+            officeIds: admin.firestore.FieldValue.arrayUnion(officeId),
+            offices: { [officeId]: { officeId, role, status: "ACTIVE" } },
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      } else {
+        tx.set(userIndexRef, {
+          uid,
+          email,
+          primaryOfficeId: officeId,
+          officeIds: [officeId],
+          offices: { [officeId]: { officeId, role, status: "ACTIVE" } },
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+
+      tx.delete(inviteRef);
+      tx.delete(indexRef);
+
+      return { officeId, role };
+    });
+
+    switch (outcome.error) {
+      case undefined:
+        return { officeId: outcome.officeId, role: outcome.role };
+      case "not-found":
+        throw new HttpsError(
+          "not-found",
+          "Bu e-posta ofise davet edilmemiş. Lütfen yöneticinizle görüşün."
+        );
+      case "no-office":
+        throw new HttpsError("failed-precondition", "Davet ofis bilgisi eksik.");
+      case "locked":
+        throw new HttpsError(
+          "resource-exhausted",
+          "Çok fazla hatalı deneme yapıldı. Yöneticinizden daveti iptal edip yeniden oluşturmasını isteyin."
+        );
+      case "wrong-password":
+        throw new HttpsError("permission-denied", "Geçici şifre hatalı.");
+      case "inactive":
+        throw new HttpsError(
+          "failed-precondition",
+          "Ofisin aboneliği aktif değil. Lütfen yöneticinizle görüşün."
+        );
+      case "limit":
+        throw new HttpsError(
+          "failed-precondition",
+          "Ofisin kullanıcı limiti dolu. Lütfen yöneticinizle görüşün."
+        );
+      default:
+        throw new HttpsError("internal", "Üyelik oluşturulamadı.");
     }
   }
 );

@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "pretest": "cp ../firestore.rules ./firestore.rules && cmp ../firestore.rules ../webapp/firestore.rules",
-    "test": "firebase emulators:exec --only firestore --project demo-ruhsat360 \"node --test rules.test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-ruhsat360 \"node --test rules.test.mjs\"",
+    "pretest:functions": "cp ../firestore.rules ./firestore.rules && node prepare-functions.mjs",
+    "test:functions": "firebase emulators:exec --config ../firebase.json --only auth,firestore,functions --project demo-ruhsat360 \"node --test functions.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.0",

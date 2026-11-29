@@ -50,6 +50,7 @@ beforeEach(async () => {
 });
 
 const as = (uid, email) => env.authenticatedContext(uid, { email, email_verified: true }).firestore();
+const asUnverified = (uid, email) => env.authenticatedContext(uid, { email, email_verified: false }).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 
 // ---------- Mevcut akışlar çalışmaya devam etmeli ----------
@@ -110,6 +111,20 @@ test("platform yöneticisi paket bilgisini değiştirir", async () => {
   await assertSucceeds(updateDoc(doc(db, "offices/o1"), { plan: "PRO", maxMembers: 20 }));
 });
 
+test("davetli (doğrulanmış e-posta) kendi davetini okur ve kabul sonrası siler", async () => {
+  const db = as("new2", "new2@x.com");
+  await assertSucceeds(getDoc(doc(db, "employeeInvites/new2@x.com")));
+  await assertSucceeds(deleteDoc(doc(db, "employeeInvites/new2@x.com")));
+  const db2 = as("new", "new@x.com");
+  await assertSucceeds(deleteDoc(doc(db2, "offices/o1/invites/new@x.com")));
+});
+
+test("ofis yöneticisi çalışan daveti oluşturur", async () => {
+  const db = as("owner", "owner@x.com");
+  await assertSucceeds(setDoc(doc(db, "offices/o1/invites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF", tempPassword: "abc123" }));
+  await assertSucceeds(setDoc(doc(db, "employeeInvites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF", officeId: "o1" }));
+});
+
 test("çalışan ofisten kendisi ayrılır", async () => {
   await assertSucceeds(deleteDoc(doc(as("emp", "emp@x.com"), "offices/o1/members/emp")));
 });
@@ -159,6 +174,35 @@ test("AÇIK: çalışan başkasının bildirimini okuyamaz", async () => {
 
 test("AÇIK: ofis dışı kullanıcı projeye erişemez", async () => {
   await assertFails(getDoc(doc(as("rnd", "random@z.com"), "offices/o1/projects/p1")));
+});
+
+test("AÇIK: e-postası doğrulanmamış hesap davetle üye olamaz", async () => {
+  const db = asUnverified("sahte", "new@x.com");
+  await assertFails(setDoc(doc(db, "offices/o1/members/sahte"), { uid: "sahte", email: "new@x.com", role: "EMPLOYEE" }));
+  const db2 = asUnverified("sahte2", "new2@x.com");
+  await assertFails(setDoc(doc(db2, "offices/o1/members/sahte2"), { uid: "sahte2", email: "new2@x.com", role: "EMPLOYEE" }));
+});
+
+test("AÇIK: e-postası doğrulanmamış hesap daveti ve geçici şifreyi okuyamaz", async () => {
+  await assertFails(getDoc(doc(asUnverified("sahte", "new2@x.com"), "employeeInvites/new2@x.com")));
+  await assertFails(getDoc(doc(asUnverified("sahte", "new@x.com"), "offices/o1/invites/new@x.com")));
+});
+
+test("AÇIK: e-postası doğrulanmamış hesap firma davetiyle ofis kuramaz", async () => {
+  const db = asUnverified("sahte", "boss@y.com");
+  await assertFails(getDoc(doc(db, "platformInvites/boss@y.com")));
+  await assertFails(setDoc(doc(db, "offices/o2"), { name: "Sahte", ownerUid: "sahte" }));
+});
+
+test("doğrulanmış firma yöneticisi davetiyle ofisini kurar", async () => {
+  const db = as("boss", "boss@y.com");
+  await assertSucceeds(setDoc(doc(db, "offices/o2"), { name: "Y Mimarlık", ownerUid: "boss" }));
+});
+
+test("AÇIK: yönetici olmayan çalışan davet oluşturamaz", async () => {
+  const db = as("emp", "emp@x.com");
+  await assertFails(setDoc(doc(db, "offices/o1/invites/kim@x.com"), { email: "kim@x.com", role: "ADMIN" }));
+  await assertFails(setDoc(doc(db, "employeeInvites/kim@x.com"), { email: "kim@x.com", role: "ADMIN", officeId: "o1" }));
 });
 
 test("AÇIK: çalışan başka bir üyeyi ofisten çıkaramaz", async () => {
