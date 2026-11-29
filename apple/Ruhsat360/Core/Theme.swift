@@ -114,6 +114,29 @@ extension Font {
     }
 }
 
+// MARK: - Yasal metinler
+
+enum LegalLinks {
+    static let privacy = URL(string: "https://ruhsat360.com/gizlilik.html")!
+    static let kvkk = URL(string: "https://ruhsat360.com/kvkk.html")!
+    static let terms = URL(string: "https://ruhsat360.com/kullanim-sartlari.html")!
+    static let support = URL(string: "mailto:info@ruhsat360.com")!
+}
+
+/// Giriş ekranı altındaki yasal bağlantılar.
+struct LegalFooter: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            Link("Gizlilik", destination: LegalLinks.privacy)
+            Link("KVKK", destination: LegalLinks.kvkk)
+            Link("Kullanım Şartları", destination: LegalLinks.terms)
+        }
+        .font(.brand(.caption, weight: .medium))
+        .foregroundStyle(Brand.muted)
+        .frame(maxWidth: .infinity)
+    }
+}
+
 // MARK: - Görünüm tercihi
 
 /// Web paneliyle aynı: kullanıcı seçmediyse koyu modla açılır.
