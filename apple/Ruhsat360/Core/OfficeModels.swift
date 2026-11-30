@@ -477,9 +477,14 @@ struct OfficeMember: Identifiable, Hashable {
     let displayName: String
     let email: String
     let role: String
+    let title: String?
+    let annualLeaveQuota: Int
 
     init(id: String, data: [String: Any]) {
         self.id = id
+        title = field(data, "title")
+        let quota = (data["annualLeaveQuota"] as? NSNumber)?.intValue ?? 0
+        annualLeaveQuota = quota > 0 ? quota : LeaveRequest.defaultAnnualDays
         email = field(data, "email") ?? ""
         displayName = field(data, "displayName") ?? (email.isEmpty ? "Üye" : email)
         role = field(data, "role") ?? "STAFF"
@@ -565,7 +570,7 @@ struct TodoItem: Identifiable, Hashable {
 }
 
 /// offices/{id}/activity/{id} — ekibin son hareketleri.
-struct ActivityItem: Identifiable {
+struct OfficeActivity: Identifiable {
     let id: String
     let projectId: String?
     let projectName: String?
@@ -607,4 +612,110 @@ struct DatedItem: Identifiable {
     let subtitle: String
     let projectId: String?
     let contactId: String?
+}
+
+
+enum LeaveKind: String, CaseIterable, Identifiable {
+    case annual = "YILLIK"
+    case report = "RAPOR"
+    var id: String { rawValue }
+    var label: String { self == .annual ? "Yıllık İzin" : "Sağlık Raporu" }
+}
+
+enum LeaveStatus: String {
+    case pending = "BEKLIYOR"
+    case approved = "ONAYLANDI"
+    case rejected = "REDDEDILDI"
+
+    var label: String {
+        switch self {
+        case .pending: return "Onay Bekliyor"
+        case .approved: return "Onaylandı"
+        case .rejected: return "Reddedildi"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .pending: return Brand.amber
+        case .approved: return Brand.emerald
+        case .rejected: return Brand.red
+        }
+    }
+}
+
+/// offices/{id}/leaveRequests/{id} (web: LeaveRequest).
+struct LeaveRequest: Identifiable {
+    static let defaultAnnualDays = 20
+
+    let id: String
+    let memberUid: String
+    let memberName: String
+    let kind: LeaveKind
+    let startDate: String
+    let endDate: String
+    let days: Int
+    let reason: String?
+    let reportDiagnosis: String?
+    let reportHospital: String?
+    let reportDoctor: String?
+    let reportFileUrl: String?
+    let reportStoragePath: String?
+    let status: LeaveStatus
+    let decidedByName: String?
+    let decisionNote: String?
+    let createdAt: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        memberUid = field(data, "memberUid") ?? ""
+        memberName = field(data, "memberName") ?? ""
+        kind = LeaveKind(rawValue: field(data, "kind") ?? "") ?? .annual
+        startDate = field(data, "startDate") ?? ""
+        endDate = field(data, "endDate") ?? ""
+        days = (data["days"] as? NSNumber)?.intValue ?? 1
+        reason = field(data, "reason")
+        reportDiagnosis = field(data, "reportDiagnosis")
+        reportHospital = field(data, "reportHospital")
+        reportDoctor = field(data, "reportDoctor")
+        reportFileUrl = field(data, "reportFileUrl")
+        reportStoragePath = field(data, "reportStoragePath")
+        status = LeaveStatus(rawValue: field(data, "status") ?? "") ?? .pending
+        decidedByName = field(data, "decidedByName")
+        decisionNote = field(data, "decisionNote")
+        createdAt = field(data, "createdAt") ?? ""
+    }
+
+    /// Başlangıç ve bitiş dahil gün sayısı (web: leaveDaysBetween).
+    static func daysBetween(_ start: Date, _ end: Date) -> Int {
+        let calendar = Calendar.current
+        let diff = calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: end)).day ?? 0
+        return max(1, diff + 1)
+    }
+}
+
+/// offices/{id}/invites/{email} — bekleyen çalışan daveti.
+struct PendingInvite: Identifiable {
+    let id: String
+    let email: String
+    let role: String
+    let displayName: String?
+    let createdAt: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        email = field(data, "email") ?? id
+        role = field(data, "role") ?? "STAFF"
+        displayName = field(data, "displayName")
+        createdAt = field(data, "createdAt") ?? ""
+    }
+}
+
+/// Rol etiketi (web: MEMBER_ROLE_LABELS).
+func memberRoleLabel(_ role: String) -> String {
+    switch role {
+    case "ADMIN": return "Yönetici"
+    case "STAJYER": return "Stajyer"
+    default: return "Çalışan"
+    }
 }

@@ -149,3 +149,27 @@ test("AÇIK (H3): deneme süresi biten ofise dosya yüklenemez ve okunamaz", asy
   await assertFails(storage.ref(docPath("o1")).getMetadata());
   await assertFails(storage.ref(docPath("o1", "yeni.pdf")).put(PDF, { contentType: "application/pdf" }));
 });
+
+// ---------------------------------------------------------------------------
+// İzin talebi rapor taraması: offices/{o}/leave/{uid}/...
+// ---------------------------------------------------------------------------
+
+test("izin raporu: çalışan kendi klasörüne yükler, kendisi ve yönetici okur", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/members/adm"), { uid: "adm", role: "ADMIN" });
+  });
+  const path = "offices/o1/leave/emp/rapor.pdf";
+  await assertSucceeds(storageAs("emp").ref(path).put(PDF, { contentType: "application/pdf" }));
+  await assertSucceeds(storageAs("emp").ref(path).getMetadata());
+  await assertSucceeds(storageAs("adm").ref(path).getMetadata());
+});
+
+test("AÇIK: izin raporunu başka çalışan okuyamaz, başkası adına yüklenemez", async () => {
+  await seedFile("offices/o1/leave/emp/rapor.pdf");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/members/emp2"), { uid: "emp2", role: "STAFF" });
+  });
+  await assertFails(storageAs("emp2").ref("offices/o1/leave/emp/rapor.pdf").getMetadata());
+  await assertFails(storageAs("emp2").ref("offices/o1/leave/emp/sahte.pdf").put(PDF, { contentType: "application/pdf" }));
+  await assertFails(storageAs("emp").ref("offices/o1/leave/emp/x.html").put(PDF, { contentType: "text/html" }));
+});

@@ -16,7 +16,11 @@ final class OfficeStore {
     private(set) var notifications: [AppNotification] = []
     private(set) var members: [OfficeMember] = []
     private(set) var todos: [TodoItem] = []
-    private(set) var activity: [ActivityItem] = []
+    private(set) var leaveRequests: [LeaveRequest] = []
+    private(set) var invites: [PendingInvite] = []
+    private(set) var isAdmin = false
+    @ObservationIgnored private var uid: String?
+    private(set) var activity: [OfficeActivity] = []
     private(set) var professionals: [Professional] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
@@ -25,10 +29,12 @@ final class OfficeStore {
 
     var unreadCount: Int { notifications.filter { !$0.read }.count }
 
-    func start(officeId: String, uid: String) {
+    func start(officeId: String, uid: String, isAdmin: Bool = false) {
         guard self.officeId != officeId else { return }
         stop()
         self.officeId = officeId
+        self.uid = uid
+        self.isAdmin = isAdmin
 
         let office = Firestore.firestore().collection("offices").document(officeId)
 
@@ -86,6 +92,34 @@ final class OfficeStore {
 
         startTeamListeners(office: office, officeId: officeId)
         startHomeListeners(office: office, officeId: officeId, uid: uid)
+        startTeamAdminListeners(office: office, officeId: officeId, uid: uid, isAdmin: isAdmin)
+    }
+
+    /// İzin talepleri: yönetici tümünü, diğerleri yalnızca kendininkini görür
+    /// (kurallar da böyle); davetleri yalnızca yönetici görür.
+    private func startTeamAdminListeners(office: DocumentReference, officeId: String, uid: String, isAdmin: Bool) {
+        let leaveQuery: Query = isAdmin
+            ? office.collection("leaveRequests")
+            : office.collection("leaveRequests").whereField("memberUid", isEqualTo: uid)
+        listeners.append(leaveQuery.addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { LeaveRequest(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.createdAt > $1.createdAt }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.leaveRequests = list
+            }
+        })
+        guard isAdmin else { return }
+        listeners.append(office.collection("invites").addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { PendingInvite(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.createdAt > $1.createdAt }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.invites = list
+            }
+        })
     }
 
     private func startHomeListeners(office: DocumentReference, officeId: String, uid: String) {
@@ -101,7 +135,7 @@ final class OfficeStore {
         listeners.append(office.collection("activity").order(by: "at", descending: true).limit(to: 30)
             .addSnapshotListener { [weak self] snapshot, _ in
                 guard let docs = snapshot?.documents else { return }
-                let list = docs.map { ActivityItem(id: $0.documentID, data: $0.data()) }
+                let list = docs.map { OfficeActivity(id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in
                     guard let self, self.officeId == officeId else { return }
                     self.activity = list
@@ -142,6 +176,10 @@ final class OfficeStore {
         professionals = []
         todos = []
         activity = []
+        leaveRequests = []
+        invites = []
+        isAdmin = false
+        uid = nil
         projectsLoaded = false
         errorMessage = nil
     }
@@ -344,6 +382,164 @@ final class OfficeStore {
         try await todosCollection?.document(todo.id).delete()
     }
 
+    // MARK: - İzin (web: createLeaveRequest / decideLeaveRequest ile aynı)
+
+    private var officeRef: DocumentReference? {
+        officeId.map { Firestore.firestore().collection("offices").document($0) }
+    }
+
+    /// Yıllık izin bakiyesi: yalnızca onaylanmış, o yıla ait yıllık izinler sayılır.
+    func leaveBalance(memberUid: String, quota: Int, year: Int = Calendar.current.component(.year, from: Date())) -> (used: Int, remaining: Int) {
+        let used = leaveRequests
+            .filter { $0.memberUid == memberUid && $0.kind == .annual && $0.status == .approved && $0.startDate.hasPrefix(String(year)) }
+            .reduce(0) { $0 + $1.days }
+        return (used, quota - used)
+    }
+
+    private func notify(_ forUid: String, text: String, byName: String, leaveRequestId: String? = nil) async {
+        guard let officeRef, let uid else { return }
+        var data: [String: Any] = [
+            "forUid": forUid, "text": text, "byName": byName, "byUid": uid,
+            "read": false, "at": ISO8601DateFormatter.webStyle.string(from: Date()), "kind": "IZIN",
+        ]
+        if let leaveRequestId { data["leaveRequestId"] = leaveRequestId }
+        try? await officeRef.collection("notifications").addDocument(data: data)
+    }
+
+    /// Sağlık raporu taramasını talep edenin klasörüne yükler; yol döner.
+    func uploadLeaveReport(data: Data, fileExtension: String, contentType: String) async throws -> String {
+        guard let officeId, let uid else { throw SignInError("Ofis bulunamadı.") }
+        guard data.count < Self.maxDocumentBytes else { throw SignInError("Dosya 25 MB'tan büyük olamaz.") }
+        let path = "offices/\(officeId)/leave/\(uid)/\(UUID().uuidString.lowercased()).\(fileExtension.lowercased())"
+        let metadata = StorageMetadata()
+        metadata.contentType = contentType
+        do {
+            _ = try await Storage.storage().reference(withPath: path).putDataAsync(data, metadata: metadata)
+        } catch {
+            throw SignInError("Rapor yüklenemedi: \(error.localizedDescription)")
+        }
+        return path
+    }
+
+    struct LeaveDraft {
+        var kind: LeaveKind = .annual
+        var start = Date()
+        var end = Date()
+        var reason = ""
+        var diagnosis = ""
+        var hospital = ""
+        var doctor = ""
+        var reportPath: String?
+    }
+
+    func createLeaveRequest(_ draft: LeaveDraft, memberName: String) async throws {
+        guard let officeRef, let uid else { throw SignInError("Ofis bulunamadı.") }
+        func clean(_ text: String) -> String? {
+            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+        let startKey = DateText.key(draft.start)
+        let endKey = DateText.key(draft.end)
+        var data: [String: Any] = [
+            "memberUid": uid, "memberName": memberName, "kind": draft.kind.rawValue,
+            "startDate": startKey, "endDate": endKey,
+            "days": LeaveRequest.daysBetween(draft.start, draft.end),
+            "status": LeaveStatus.pending.rawValue,
+            "createdAt": ISO8601DateFormatter.webStyle.string(from: Date()),
+        ]
+        if draft.kind == .annual {
+            if let reason = clean(draft.reason) { data["reason"] = reason }
+        } else {
+            if let value = clean(draft.diagnosis) { data["reportDiagnosis"] = value }
+            if let value = clean(draft.hospital) { data["reportHospital"] = value }
+            if let value = clean(draft.doctor) { data["reportDoctor"] = value }
+            if let path = draft.reportPath { data["reportStoragePath"] = path }
+        }
+        do {
+            try await officeRef.collection("leaveRequests").addDocument(data: data)
+        } catch {
+            throw SignInError("İzin talebi gönderilemedi: \(error.localizedDescription)")
+        }
+        let label = draft.kind == .annual ? "yıllık izin" : "sağlık raporu"
+        for admin in members where admin.role == "ADMIN" && admin.id != uid {
+            await notify(admin.id, text: "\(memberName), \(startKey) - \(endKey) tarihleri için \(label) talebi oluşturdu.", byName: memberName)
+        }
+    }
+
+    func deleteLeaveRequest(_ request: LeaveRequest) async throws {
+        try await officeRef?.collection("leaveRequests").document(request.id).delete()
+    }
+
+    func decideLeaveRequest(_ request: LeaveRequest, approve: Bool, note: String?, deciderName: String) async throws {
+        guard let officeRef, let uid else { throw SignInError("Ofis bulunamadı.") }
+        let status: LeaveStatus = approve ? .approved : .rejected
+        var data: [String: Any] = [
+            "status": status.rawValue, "decidedByUid": uid, "decidedByName": deciderName,
+            "decidedAt": ISO8601DateFormatter.webStyle.string(from: Date()),
+        ]
+        let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedNote.isEmpty { data["decisionNote"] = trimmedNote }
+        do {
+            try await officeRef.collection("leaveRequests").document(request.id).updateData(data)
+        } catch {
+            throw SignInError("Karar kaydedilemedi: \(error.localizedDescription)")
+        }
+        let range = "\(request.startDate) - \(request.endDate)"
+        await notify(
+            request.memberUid,
+            text: approve ? "\(range) tarihli izin talebiniz onaylandı." : "\(range) tarihli izin talebiniz reddedildi.\(trimmedNote.isEmpty ? "" : " Not: \(trimmedNote)")",
+            byName: deciderName,
+            leaveRequestId: request.id
+        )
+        if approve && request.kind == .annual {
+            let quota = members.first { $0.id == request.memberUid }?.annualLeaveQuota ?? LeaveRequest.defaultAnnualDays
+            let year = Int(request.startDate.prefix(4)) ?? Calendar.current.component(.year, from: Date())
+            let remaining = quota - (leaveBalance(memberUid: request.memberUid, quota: quota, year: year).used + request.days)
+            if remaining <= 0 {
+                await notify(request.memberUid, text: "Yıllık izin hakkınız doldu (\(quota) günlük limitinizin tamamını kullandınız).", byName: deciderName, leaveRequestId: request.id)
+            } else if remaining <= 3 {
+                await notify(request.memberUid, text: "Yıllık izin hakkınız azalıyor: \(remaining) gün kaldı.", byName: deciderName, leaveRequestId: request.id)
+            }
+        }
+    }
+
+    // MARK: - Ekip (yönetici; kurallar da yöneticiye açar)
+
+    func setRole(memberId: String, role: String) async throws {
+        try await officeRef?.collection("members").document(memberId).updateData(["role": role])
+    }
+
+    func setLeaveQuota(memberId: String, quota: Int) async throws {
+        try await officeRef?.collection("members").document(memberId).updateData(["annualLeaveQuota": quota])
+    }
+
+    func removeMember(_ memberId: String) async throws {
+        try await officeRef?.collection("members").document(memberId).delete()
+    }
+
+    /// Sunucu geçici şifre üretir ve yalnızca bu yanıtta döndürür.
+    func inviteEmployee(email: String, role: String, displayName: String) async throws -> String {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            let result = try await functions.httpsCallable("createEmployeeInvite").call([
+                "officeId": officeId, "email": email, "role": role, "displayName": displayName,
+            ])
+            guard let data = result.data as? [String: Any], let password = data["tempPassword"] as? String else {
+                throw SignInError("Davet oluşturulamadı.")
+            }
+            return password
+        } catch let error as SignInError {
+            throw error
+        } catch {
+            throw Self.readable(error, fallback: "Davet oluşturulamadı.")
+        }
+    }
+
+    func deleteInvite(_ invite: PendingInvite) async throws {
+        try await officeRef?.collection("invites").document(invite.id).delete()
+        try? await Firestore.firestore().collection("employeeInvites").document(invite.id).delete()
+    }
+
     // MARK: - Ana sayfa hesapları (web: Dashboard ile aynı)
 
     /// Devam eden hizmetlerin hedef tarihleri, evrak geçerlilikleri ve
@@ -450,7 +646,7 @@ final class OfficeStore {
         let nsError = error as NSError
         if nsError.domain == FunctionsErrorDomain,
            let code = FunctionsErrorCode(rawValue: nsError.code),
-           [.invalidArgument, .notFound, .permissionDenied, .failedPrecondition].contains(code) {
+           [.invalidArgument, .notFound, .permissionDenied, .failedPrecondition, .alreadyExists].contains(code) {
             return SignInError(nsError.localizedDescription)
         }
         if nsError.domain == FunctionsErrorDomain,
