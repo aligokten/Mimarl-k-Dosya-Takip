@@ -2,6 +2,8 @@
 // Hem ekran içi düzenlenebilir şablonlar (TemplateEditor) hem de Word
 // dosyasını XML seviyesinde dolduran Taahhütname akışı (Uzmanlar) aynı
 // alan adlarını kullanır.
+// Apple uygulaması aynı alanları apple/Ruhsat360/Core/TemplateTokens.swift
+// içinde üretir; bir alan eklenir ya da adı değişirse orası da güncellenmeli.
 import type { Contact, Member, Professional, Project } from "./types";
 
 export function buildProjectTokens(

@@ -23,11 +23,26 @@ struct HomeView: View {
             Tab(session.isAdmin ? "Ekip" : "İzinlerim", systemImage: "person.3", value: "team") {
                 TeamView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
             }
-            Tab("Hesaplayıcılar", systemImage: "function", value: "tools") {
-                CalculatorsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            // iPhone'da 5'ten fazla sekme "Diğer"e düşer; araçlar orada ana
+            // sayfadaki karttan açılır. iPad ve Mac'te kenar çubuğunda bölüm.
+            TabSection("Araçlar") {
+                Tab("Uzmanlar", systemImage: "person.badge.shield.checkmark", value: "professionals") {
+                    ProfessionalsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                }
+                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
+                Tab("Şablonlar", systemImage: "doc.text", value: "templates") {
+                    TemplatesView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                }
+                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
+                Tab("Mevzuat", systemImage: "books.vertical", value: "mevzuat") {
+                    MevzuatView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                }
+                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
+                Tab("Hesaplayıcılar", systemImage: "function", value: "tools") {
+                    CalculatorsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                }
+                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
             }
-            // iPhone'da 5'ten fazla sekme "Diğer"e düşer; orada ana sayfadan açılır.
-            .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
             Tab(value: "search", role: .search) {
                 SearchView()
             }

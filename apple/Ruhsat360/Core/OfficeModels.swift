@@ -478,11 +478,13 @@ struct OfficeMember: Identifiable, Hashable {
     let email: String
     let role: String
     let title: String?
+    let phone: String?
     let annualLeaveQuota: Int
 
     init(id: String, data: [String: Any]) {
         self.id = id
         title = field(data, "title")
+        phone = field(data, "phone")
         let quota = (data["annualLeaveQuota"] as? NSNumber)?.intValue ?? 0
         annualLeaveQuota = quota > 0 ? quota : LeaveRequest.defaultAnnualDays
         email = field(data, "email") ?? ""
@@ -491,18 +493,144 @@ struct OfficeMember: Identifiable, Hashable {
     }
 }
 
+/// Uzman rolü (web: PROFESSIONAL_ROLE_LABELS).
+enum ProfessionalRole: String, CaseIterable, Identifiable {
+    case insaat = "INSAAT_MUHENDISI", makina = "MAKINA_MUHENDISI", elektrik = "ELEKTRIK_MUHENDISI"
+    case jeoloji = "JEOLOJI_MUHENDISI", jeofizik = "JEOFIZIK_MUHENDISI", geoteknik = "GEOTEKNIK_MUHENDISI"
+    case harita = "HARITA_MUHENDISI", peyzaj = "PEYZAJ_MIMARI", muhendis = "MUHENDIS", mimar = "MIMAR"
+    case santiyeSefi = "SANTIYE_SEFI", muteahhit = "MUTEAHHIT", diger = "DIGER"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .insaat: return "İnşaat Mühendisi"
+        case .makina: return "Makina Mühendisi"
+        case .elektrik: return "Elektrik Mühendisi"
+        case .jeoloji: return "Jeoloji Mühendisi"
+        case .jeofizik: return "Jeofizik Mühendisi"
+        case .geoteknik: return "Geoteknik Mühendisi"
+        case .harita: return "Harita Mühendisi"
+        case .peyzaj: return "Peyzaj Mimarı"
+        case .muhendis: return "Mühendis"
+        case .mimar: return "Mimar"
+        case .santiyeSefi: return "Şantiye Şefi"
+        case .muteahhit: return "Müteahhit"
+        case .diger: return "Diğer"
+        }
+    }
+}
+
 /// offices/{id}/professionals/{id} — müellif/uzman.
 struct Professional: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let profession: String?
-    let company: String?
+    var id: String
+    var name: String
+    var role: ProfessionalRole
+    var profession: String?
+    var company: String?
+    var tcNo: String?
+    var odaSicilNo: String?
+    var buroTescilNo: String?
+    var phone: String?
+    var email: String?
+    var address: String?
+    var notes: String?
 
     init(id: String, data: [String: Any]) {
         self.id = id
         name = field(data, "name") ?? "Uzman"
+        role = (data["role"] as? String).flatMap(ProfessionalRole.init(rawValue:)) ?? .diger
         profession = field(data, "profession")
         company = field(data, "company")
+        tcNo = field(data, "tcNo")
+        odaSicilNo = field(data, "odaSicilNo")
+        buroTescilNo = field(data, "buroTescilNo")
+        phone = field(data, "phone")
+        email = field(data, "email")
+        address = field(data, "address")
+        notes = field(data, "notes")
+    }
+
+    /// Boş yeni kayıt (formda id boşsa oluşturulur).
+    static func empty() -> Professional { Professional(id: "", data: [:]) }
+
+    /// Rol etiketi ile meslek aynı değilse ikisi birlikte gösterilir.
+    var subtitle: String {
+        var parts = [role.label]
+        if let profession, profession != role.label { parts.append(profession) }
+        if let company { parts.append(company) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Firestore'a yazılan alanlar (web: Professional tipi ile aynı).
+    var editableFields: [String: Any?] {
+        func clean(_ v: String?) -> String? {
+            let t = v?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return t.isEmpty ? nil : String(t.prefix(500))
+        }
+        return [
+            "name": clean(name), "role": role.rawValue, "profession": clean(profession),
+            "company": clean(company), "tcNo": clean(tcNo), "odaSicilNo": clean(odaSicilNo),
+            "buroTescilNo": clean(buroTescilNo), "phone": clean(phone), "email": clean(email),
+            "address": clean(address), "notes": clean(notes),
+        ]
+    }
+}
+
+/// offices/{id}/mevzuat/{id} — yöneticinin web'den Drive'a yüklediği PDF.
+struct MevzuatDoc: Identifiable {
+    enum Kind: String { case mevzuat = "MEVZUAT", planNotu = "PLAN_NOTU" }
+    let id: String
+    let kind: Kind
+    let title: String
+    let category: String?
+    let fileId: String?
+    let previewUrl: String?
+    let webViewLink: String?
+    let fileUrl: String?
+    let createdAt: String
+    let byName: String?
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        kind = (data["kind"] as? String).flatMap(Kind.init(rawValue:)) ?? .mevzuat
+        title = field(data, "title") ?? "Belge"
+        category = field(data, "category")
+        fileId = field(data, "fileId")
+        previewUrl = field(data, "previewUrl")
+        webViewLink = field(data, "webViewLink")
+        fileUrl = field(data, "fileUrl")
+        createdAt = field(data, "createdAt") ?? ""
+        byName = field(data, "byName")
+    }
+
+    /// Açılacak adres: Drive önizleme > Drive görüntüleme > eski Storage bağlantısı.
+    /// Yalnızca https kabul edilir.
+    var openURL: URL? {
+        let candidates = [
+            fileId.map { "https://drive.google.com/file/d/\($0)/view" },
+            webViewLink, previewUrl, fileUrl,
+        ]
+        for case let text? in candidates {
+            if let url = URL(string: text), url.scheme == "https" { return url }
+        }
+        return nil
+    }
+}
+
+/// offices/{id}/docTemplates/{id} — dilekçe/belge şablonu (HTML gövde, [ALAN] işaretli).
+struct DocTemplate: Identifiable {
+    let id: String
+    let title: String
+    let description: String?
+    let body: String
+    let isTaahhutname: Bool
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        title = field(data, "title") ?? "Şablon"
+        description = field(data, "description")
+        body = data["body"] as? String ?? ""
+        isTaahhutname = field(data, "sourceDriveFileId") != nil
     }
 }
 
