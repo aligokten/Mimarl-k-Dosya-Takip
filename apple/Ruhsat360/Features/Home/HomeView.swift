@@ -53,6 +53,11 @@ struct HomeView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // iPad ve Mac kenar çubuğunun tepesinde logo (web panelinin sol üstü gibi).
+        .tabViewSidebarHeader {
+            BrandLogo(height: 30)
+                .padding(.vertical, 6)
+        }
         .environment(session.officeData)
         // Sohbet bildirimine dokununca Sohbet sekmesi açılır.
         .onAppear {
@@ -149,6 +154,11 @@ struct AccountView: View {
                 }
                 }
                 .glassRow()
+
+                Section {
+                    AboutFooter()
+                }
+                .listRowBackground(Color.clear)
             }
             .formStyle(.grouped)
             .brandBackground()

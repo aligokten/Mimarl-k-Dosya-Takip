@@ -339,30 +339,62 @@ struct BrandProgressBar: View {
     }
 }
 
-/// Logo + "Ruhsat360" yazısı; "360" turuncu (web: AuthShell başlığı).
+/// Resmî Ruhsat360 logosu (simge + yazı). Açık temada koyu, koyu temada
+/// açık yazılı sürüm otomatik seçilir (Assets: BrandLogo).
+struct BrandLogo: View {
+    var height: CGFloat = 40
+
+    var body: some View {
+        Image("BrandLogo")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(height: height)
+            .accessibilityLabel("Ruhsat360")
+    }
+}
+
+/// Giriş ve karşılama ekranlarının başlığı: logo ve kısa tanım.
 struct BrandHeader: View {
     var compact = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image("BrandMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: compact ? 32 : 44, height: compact ? 32 : 44)
-                .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 11, style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Ruhsat\(Text("360").foregroundStyle(Brand.orange))")
-                    .font(.brand(compact ? .headline : .title2, weight: .heavy))
-                    .foregroundStyle(Brand.ink)
-                Text("mimarlık ofisi dosya takip")
-                    .font(.brand(.caption2, weight: .medium))
-                    .foregroundStyle(Brand.muted)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            BrandLogo(height: compact ? 30 : 44)
+            Text("mimarlık ofisi dosya takip")
+                .font(.brand(.caption, weight: .medium))
+                .foregroundStyle(Brand.muted)
+                .padding(.leading, 2)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Ruhsat360, mimarlık ofisi dosya takip")
+    }
+}
+
+/// Hesap ekranının altındaki Hakkında bölümü: logo, sürüm, telif.
+struct AboutFooter: View {
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return "Sürüm \(short) (\(build))"
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            BrandLogo(height: 28)
+                .opacity(0.9)
+            Text(version)
+                .font(.caption)
+                .foregroundStyle(Brand.muted)
+                .textSelection(.enabled)
+            Text("© 2026 Ruhsat360 · ruhsat360.com")
+                .font(.caption2)
+                .foregroundStyle(Brand.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 }
 
