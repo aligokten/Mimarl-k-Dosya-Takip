@@ -1139,7 +1139,10 @@ exports.setProjectStage = onCall(PROJECT_REGION, async (request) => {
       text: result.text,
     });
   }
-  return { changed: result.changed };
+  return {
+    changed: result.changed,
+    shareToken: result.project.shareEnabled ? result.project.shareToken || null : null,
+  };
 });
 
 exports.addProjectNote = onCall(PROJECT_REGION, async (request) => {
@@ -1952,6 +1955,7 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
   const typeName = (service) => (serviceTypes[service.serviceTypeId] || {}).name || "Hizmet";
 
   let storagePathToDelete = null;
+  let shareTokenToRemove = null;
   const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(projectRef);
     if (!snap.exists) throw new HttpsError("not-found", "Proje bulunamadı.");
@@ -2092,6 +2096,20 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
         activity = { type: "EVRAK_SILINDI", text: `"${target.name || "Evrak"}" evrakı silindi`, notify: false };
         break;
       }
+      case "setShare": {
+        const enabled = data.enabled === true;
+        if (enabled) {
+          const token = typeof current.shareToken === "string" && /^[a-f0-9]{32}$/.test(current.shareToken)
+            ? current.shareToken
+            : crypto.randomBytes(16).toString("hex");
+          patch = { shareEnabled: true, shareToken: token };
+        } else {
+          if (!current.shareEnabled) return { project: current, changed: false };
+          patch = { shareEnabled: false };
+          shareTokenToRemove = current.shareToken || null;
+        }
+        break;
+      }
       case "updateNote":
       case "deleteNote": {
         const noteId = cleanText(data.noteId, 200);
@@ -2124,6 +2142,11 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
     }
     return { project: merged, changed: true, activity };
   });
+
+  if (shareTokenToRemove) {
+    const share = await db.collection("publicShares").doc(shareTokenToRemove).get();
+    if (share.exists && share.get("officeId") === officeId) await share.ref.delete();
+  }
 
   if (storagePathToDelete) {
     try {

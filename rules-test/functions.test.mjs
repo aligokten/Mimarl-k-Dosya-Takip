@@ -798,3 +798,25 @@ test("projectAction: projeyi yalnızca yönetici siler", async () => {
   assert.equal(await adminGet("offices/o1/projects/p1"), null);
   assert.equal(await adminGet("publicShares/tok1"), null);
 });
+
+test("projectAction: takip bağlantısı açılır, kopya yazılır, kapatılınca silinir", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/projects/p1"), { shareEnabled: false, shareToken: null }, { merge: true });
+  });
+  const me = await projectCaller();
+  const res = await me.act("setShare", { enabled: true });
+  const token = res.data.shareToken;
+  assert.match(token, /^[a-f0-9]{32}$/);
+  const project = await adminGet("offices/o1/projects/p1");
+  assert.equal(project.shareEnabled, true);
+  assert.equal(project.shareToken, token);
+  const share = await adminGet(`publicShares/${token}`);
+  assert.equal(share.officeId, "o1");
+
+  const again = await me.act("setShare", { enabled: true });
+  assert.equal(again.data.shareToken, token);
+
+  await me.act("setShare", { enabled: false });
+  assert.equal((await adminGet("offices/o1/projects/p1")).shareEnabled, false);
+  assert.equal(await adminGet(`publicShares/${token}`), null);
+});

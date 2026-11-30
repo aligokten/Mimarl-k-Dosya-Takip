@@ -429,6 +429,23 @@ struct ActivityItem: Identifiable {
 
 /// ISO 8601 / yyyy-MM-dd tarihlerini Türkçe kısa biçimde gösterir.
 enum DateText {
+    /// Yerel takvime göre "yyyy-MM-dd" (web'de saklanan tarih biçimi).
+    static func key(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// Bugünden bu güne kalan gün (geçmişse negatif); "yyyy-MM-dd" yerel gün olarak okunur.
+    static func daysUntil(_ value: String?) -> Int? {
+        guard let value, value.count >= 10 else { return nil }
+        let parts = value.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let target = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        else { return nil }
+        let today = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.dateComponents([.day], from: today, to: target).day
+    }
+
     static func parse(_ value: String?) -> Date? {
         guard let value else { return nil }
         let iso = ISO8601DateFormatter()
@@ -530,4 +547,64 @@ struct ProjectDraft {
             "priority": priority?.rawValue ?? "",
         ]
     }
+}
+
+/// offices/{id}/todos/{id} — kişisel yapılacaklar (web: Panel → Yapılacak İşler).
+struct TodoItem: Identifiable, Hashable {
+    let id: String
+    let text: String
+    let done: Bool
+    let createdAt: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        text = field(data, "text") ?? ""
+        done = data["done"] as? Bool ?? false
+        createdAt = field(data, "createdAt") ?? ""
+    }
+}
+
+/// offices/{id}/activity/{id} — ekibin son hareketleri.
+struct ActivityItem: Identifiable {
+    let id: String
+    let projectId: String?
+    let projectName: String?
+    let text: String
+    let byName: String
+    let at: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        projectId = field(data, "projectId")
+        projectName = field(data, "projectName")
+        text = field(data, "text") ?? ""
+        byName = field(data, "byName") ?? ""
+        at = field(data, "at") ?? ""
+    }
+}
+
+/// İnşaat/mimarlık terimi (web: terms.ts → Resources/terms.json).
+struct ConstructionTerm: Decodable {
+    let term: String
+    let def: String
+
+    static let all: [ConstructionTerm] = {
+        guard let url = Bundle.main.url(forResource: "terms", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let list = try? JSONDecoder().decode([ConstructionTerm].self, from: data) else { return [] }
+        return list
+    }()
+}
+
+/// Ana sayfa ve takvim için tarihli iş: hizmet hedef tarihi, evrak geçerliliği, vekaletname bitişi.
+struct DatedItem: Identifiable {
+    enum Kind { case serviceTarget, documentExpiry, poaExpiry }
+    let id: String
+    let kind: Kind
+    let date: Date
+    let dayKey: String
+    let title: String
+    let subtitle: String
+    let projectId: String?
+    let contactId: String?
 }

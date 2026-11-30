@@ -371,3 +371,18 @@ test("proje ve kişi silme yalnızca yöneticide; çalışan ekler ve düzenler"
   await assertSucceeds(deleteDoc(doc(owner, "offices/o1/projects/p1")));
   await assertSucceeds(deleteDoc(doc(owner, "offices/o1/contacts/c1")));
 });
+
+test("yapılacaklar kişisel: başkasınınki okunamaz ve değiştirilemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/todos/t-owner"), { uid: "owner", text: "Gizli iş", done: false });
+  });
+  const emp = as("emp", "emp@x.com");
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/todos/t-emp"), { uid: "emp", text: "Benim işim", done: false, createdAt: "2026-11-30" }));
+  await assertSucceeds(updateDoc(doc(emp, "offices/o1/todos/t-emp"), { done: true }));
+  await assertSucceeds(getDocs(query(collection(emp, "offices/o1/todos"), where("uid", "==", "emp"))));
+  await assertFails(getDoc(doc(emp, "offices/o1/todos/t-owner")));
+  await assertFails(getDocs(collection(emp, "offices/o1/todos")));
+  await assertFails(updateDoc(doc(emp, "offices/o1/todos/t-owner"), { done: true }));
+  await assertFails(setDoc(doc(emp, "offices/o1/todos/t-x"), { uid: "owner", text: "sahte", done: false }));
+  await assertFails(updateDoc(doc(emp, "offices/o1/todos/t-emp"), { uid: "owner" }));
+});
