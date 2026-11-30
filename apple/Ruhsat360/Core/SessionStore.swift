@@ -105,9 +105,11 @@ final class SessionStore {
 
             let office = Office(id: officeId, data: officeData)
             self.office = office
-            self.member = Member(uid: user.uid, data: memberData)
+            let member = Member(uid: user.uid, data: memberData)
+            self.member = member
             if office.isActive {
-                self.officeData.start(officeId: officeId, uid: user.uid)
+                let admin = member.role == "ADMIN" || office.ownerUid == user.uid
+                self.officeData.start(officeId: officeId, uid: user.uid, isAdmin: admin)
                 phase = .ready
                 Task { await PushManager.shared.enable(for: user.uid) }
             } else {
@@ -222,6 +224,28 @@ final class SessionStore {
             .updateData(["mustChangePassword": false])
         member.mustChangePassword = false
         self.member = member
+    }
+
+    // MARK: - Profil
+
+    /// Ad, telefon ve unvanı günceller (kurallar üyenin yalnızca bu alanları
+    /// değiştirmesine izin verir).
+    func updateProfile(displayName: String, phone: String, title: String) async throws {
+        guard let member, let officeId = office?.id else { throw SignInError("Oturum bulunamadı.") }
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw SignInError("Ad boş olamaz.") }
+        func value(_ text: String) -> Any {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? FieldValue.delete() : trimmed
+        }
+        let ref = Firestore.firestore().collection("offices").document(officeId).collection("members").document(member.uid)
+        do {
+            try await ref.updateData(["displayName": name, "phone": value(phone), "title": value(title)])
+            let snapshot = try await ref.getDocument()
+            if let data = snapshot.data() { self.member = Member(uid: member.uid, data: data) }
+        } catch {
+            throw SignInError("Profil kaydedilemedi: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Apple ile Giriş

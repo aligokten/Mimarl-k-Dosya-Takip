@@ -755,6 +755,21 @@ function isOfficeActiveData(office) {
   );
 }
 
+// Geçici şifrenin tuzlu özeti (scrypt). Sunucuda üretilen davetlerde düz
+// şifre saklanmaz; yalnızca davet anında yöneticiye bir kez gösterilir.
+function hashSecret(secret, salt = crypto.randomBytes(16).toString("hex")) {
+  const hash = crypto.scryptSync(String(secret), salt, 32).toString("hex");
+  return `scrypt$${salt}$${hash}`;
+}
+
+function matchesHashedSecret(stored, candidate) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const expected = Buffer.from(parts[2], "hex");
+  const actual = crypto.scryptSync(String(candidate), parts[1], expected.length);
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
 function sameSecret(a, b) {
   const ha = crypto.createHash("sha256").update(String(a)).digest();
   const hb = crypto.createHash("sha256").update(String(b)).digest();
@@ -814,8 +829,11 @@ exports.acceptPasswordInvite = onCall(
       const office = officeSnap.data() || {};
       const invite = inviteSnap.exists ? inviteSnap.data() || {} : {};
       const tempPassword = invite.tempPassword || index.tempPassword || "";
+      const passwordOk = invite.tempPasswordHash
+        ? matchesHashedSecret(invite.tempPasswordHash, password)
+        : Boolean(tempPassword) && sameSecret(tempPassword, password);
 
-      if (!tempPassword || !sameSecret(tempPassword, password)) {
+      if (!passwordOk) {
         tx.update(indexRef, {
           failedAttempts: FieldValue.increment(1),
           lastFailedAt: new Date().toISOString(),
@@ -2169,3 +2187,75 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
   }
   return { changed: result.changed };
 });
+
+
+// ---------------------------------------------------------------------------
+// Çalışan daveti (yönetici) — geçici şifre sunucuda üretilir, özeti saklanır
+// ---------------------------------------------------------------------------
+
+const MEMBER_ROLES = ["ADMIN", "STAFF", "STAJYER"];
+
+function tempPasswordValue() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  return Array.from(crypto.randomBytes(10), (b) => alphabet[b % alphabet.length]).join("");
+}
+
+exports.createEmployeeInvite = onCall(
+  { region: "europe-west1", maxInstances: 5 },
+  async (request) => {
+    const data = request.data || {};
+    const officeId = cleanText(data.officeId, 200);
+    const { uid, office, officeRef, isAdmin } = await requireOfficeMember(request, officeId);
+    if (!isAdmin) throw new HttpsError("permission-denied", "Çalışanı yalnızca yönetici davet edebilir.");
+
+    const email = cleanEmail(data.email);
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new HttpsError("invalid-argument", "Geçerli bir e-posta girin.");
+    }
+    const role = MEMBER_ROLES.includes(data.role) ? data.role : "STAFF";
+    const displayName = cleanText(data.displayName, 120) || null;
+
+    const [membersSnap, invitesSnap, existingIndex] = await Promise.all([
+      officeRef.collection("members").get(),
+      officeRef.collection("invites").get(),
+      db.collection("employeeInvites").doc(email).get(),
+    ]);
+    if (membersSnap.docs.some((d) => cleanEmail(d.get("email")) === email)) {
+      throw new HttpsError("already-exists", "Bu e-posta zaten üye.");
+    }
+    if (invitesSnap.docs.some((d) => d.id === email)) {
+      throw new HttpsError("already-exists", "Bu e-posta için zaten bekleyen davet var.");
+    }
+    if (existingIndex.exists && existingIndex.get("officeId") !== officeId) {
+      throw new HttpsError("already-exists", "Bu e-posta başka bir ofise davet edilmiş.");
+    }
+    const maxMembers = Number(office.maxMembers) || 10;
+    if (membersSnap.size + invitesSnap.size >= maxMembers) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Bu plan en fazla ${maxMembers} kullanıcıya izin verir. Önce bir üye ya da davet çıkarın.`
+      );
+    }
+
+    const tempPassword = tempPasswordValue();
+    const nowIso = new Date().toISOString();
+    const base = {
+      email,
+      role,
+      ...(displayName ? { displayName } : {}),
+      officeId,
+      officeName: cleanText(office.name, 200) || null,
+      status: "PENDING",
+      createdAt: nowIso,
+    };
+    const batch = db.batch();
+    batch.set(officeRef.collection("invites").doc(email), { ...base, tempPasswordHash: hashSecret(tempPassword) });
+    batch.set(db.collection("employeeInvites").doc(email), {
+      ...base,
+      createdByUid: uid,
+      createdByEmail: cleanEmail(request.auth.token.email) || null,
+    });
+    await batch.commit();
+    return { email, tempPassword };
+  }
+);

@@ -13,6 +13,7 @@ import {
   setMemberRole,
   updateLeaveRequestDates,
   useApp,
+  openStorageDocument,
 } from "../data";
 import { cardCls, inputCls, labelCls, primaryBtnCls, secondaryBtnCls } from "../ui";
 import PageTitle from "../components/PageTitle";
@@ -685,6 +686,14 @@ function LeaveRequestDetailModal({
                 >
                   Rapor Belgesini Aç →
                 </a>
+              ) : request.reportStoragePath ? (
+                <button
+                  type="button"
+                  onClick={() => void openStorageDocument(request.reportStoragePath!)}
+                  className="inline-block text-sm font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Rapor Belgesini Aç →
+                </button>
               ) : (
                 <p className="text-xs text-slate-400 dark:text-slate-500">
                   Belge eklenmemiş.
