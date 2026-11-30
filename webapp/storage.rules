@@ -67,6 +67,18 @@ service firebase.storage {
       allow update: if false;
     }
 
+    // İzin talebi sağlık raporu taraması: offices/{officeId}/leave/{uid}/{dosya}
+    // Talep eden yükler; yalnızca kendisi ve ofis yöneticisi okur (özel nitelikli veri).
+    match /offices/{officeId}/leave/{memberUid}/{fileName} {
+      allow read: if hasOfficeAccess(officeId) &&
+        (request.auth.uid == memberUid || isOfficeAdmin(officeId));
+      allow create: if resource == null && hasOfficeAccess(officeId) &&
+        request.auth.uid == memberUid &&
+        request.resource.size < 25 * 1024 * 1024 &&
+        (request.resource.contentType == 'application/pdf' || request.resource.contentType.matches('image/.*'));
+      allow update, delete: if false;
+    }
+
     // Ofis içi sohbet dosyaları: offices/{officeId}/chat/{dosya}
     // Yalnızca ofisin aktif üyeleri; en fazla 25 MB; üzerine yazılamaz.
     // Sohbeti temizleme (dosyaları silme) yalnızca ofis yöneticisine açık.

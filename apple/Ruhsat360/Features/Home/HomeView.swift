@@ -20,6 +20,14 @@ struct HomeView: View {
             Tab("Kişiler", systemImage: "person.2", value: "contacts") {
                 ContactsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
             }
+            Tab(session.isAdmin ? "Ekip" : "İzinlerim", systemImage: "person.3", value: "team") {
+                TeamView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            }
+            Tab("Hesaplayıcılar", systemImage: "function", value: "tools") {
+                CalculatorsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            }
+            // iPhone'da 5'ten fazla sekme "Diğer"e düşer; orada ana sayfadan açılır.
+            .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
             Tab(value: "search", role: .search) {
                 SearchView()
             }
@@ -58,11 +66,7 @@ struct AccountView: View {
                     }
                 }
                 if let member = session.member {
-                    Section("Kullanıcı") {
-                        LabeledContent("Ad", value: member.displayName)
-                        LabeledContent("E-posta", value: member.email)
-                        LabeledContent("Rol", value: member.roleLabel)
-                    }
+                    ProfileSection(member: member)
                 }
                 Section {
                     ProviderRow(title: "E-posta ve şifre", systemImage: "envelope", linked: session.linkedProviders.contains("password"))
@@ -162,6 +166,72 @@ private struct ProviderRow: View {
             Text(linked ? "Bağlı" : "Bağlı değil")
                 .font(.brand(.caption, weight: .semibold))
                 .foregroundStyle(linked ? Brand.emerald : Brand.muted)
+        }
+    }
+}
+
+
+/// Profil: ad, telefon, unvan düzenlenebilir; e-posta ve rol salt okunur.
+private struct ProfileSection: View {
+    @Environment(SessionStore.self) private var session
+    let member: Member
+
+    @State private var name: String
+    @State private var phone: String
+    @State private var title: String
+    @State private var saving = false
+    @State private var message: String?
+
+    init(member: Member) {
+        self.member = member
+        _name = State(initialValue: member.displayName)
+        _phone = State(initialValue: member.phone ?? "")
+        _title = State(initialValue: member.title ?? "")
+    }
+
+    private var changed: Bool {
+        name != member.displayName || phone != (member.phone ?? "") || title != (member.title ?? "")
+    }
+
+    var body: some View {
+        Section {
+            TextField("Ad soyad", text: $name)
+                .textContentType(.name)
+            TextField("Telefon", text: $phone)
+                .textContentType(.telephoneNumber)
+                #if os(iOS)
+                .keyboardType(.phonePad)
+                #endif
+            TextField("Unvan (ör. Mimar)", text: $title)
+            LabeledContent("E-posta", value: member.email)
+            LabeledContent("Rol", value: member.roleLabel)
+            if changed {
+                Button {
+                    save()
+                } label: {
+                    if saving { ProgressView() } else { Text("Profili Kaydet") }
+                }
+                .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let message {
+                Text(message).font(.brand(.footnote)).foregroundStyle(Brand.muted)
+            }
+        } header: {
+            Text("Profil")
+        }
+    }
+
+    private func save() {
+        saving = true
+        message = nil
+        Task {
+            do {
+                try await session.updateProfile(displayName: name, phone: phone, title: title)
+                message = "Kaydedildi."
+            } catch {
+                message = error.localizedDescription
+            }
+            saving = false
         }
     }
 }

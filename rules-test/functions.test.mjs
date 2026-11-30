@@ -820,3 +820,39 @@ test("projectAction: takip bağlantısı açılır, kopya yazılır, kapatılın
   assert.equal((await adminGet("offices/o1/projects/p1")).shareEnabled, false);
   assert.equal(await adminGet(`publicShares/${token}`), null);
 });
+
+// ---------------------------------------------------------------------------
+// createEmployeeInvite (Faz 4)
+// ---------------------------------------------------------------------------
+
+test("çalışan daveti: yalnızca yönetici; şifre özetlenir ve davetle giriş çalışır", async () => {
+  const staff = await projectCaller("calisan2@x.com");
+  const staffApp = apps[apps.length - 1];
+  const staffInvite = httpsCallable(getFunctions(staffApp, "europe-west1"), "createEmployeeInvite");
+  await expectCode(staffInvite({ officeId: "o1", email: "yeni2@x.com", role: "STAFF" }), "permission-denied");
+  void staff;
+
+  await projectCaller("yonetici2@x.com", "ADMIN");
+  const adminApp = apps[apps.length - 1];
+  const invite = httpsCallable(getFunctions(adminApp, "europe-west1"), "createEmployeeInvite");
+  const res = await invite({ officeId: "o1", email: "Yeni2@X.com ", role: "STAJYER", displayName: "Yeni Kişi" });
+  assert.equal(res.data.email, "yeni2@x.com");
+  assert.equal(res.data.tempPassword.length, 10);
+
+  const stored = await adminGet("offices/o1/invites/yeni2@x.com");
+  assert.equal(stored.tempPassword, undefined);
+  assert.match(stored.tempPasswordHash, /^scrypt\$/);
+  assert.equal(stored.role, "STAJYER");
+  assert.equal((await adminGet("employeeInvites/yeni2@x.com")).officeId, "o1");
+
+  await expectCode(invite({ officeId: "o1", email: "yeni2@x.com" }), "already-exists");
+
+  const joiner = await signUpAndAccept("yeni2@x.com", "Hesap123", "yanlis-sifre");
+  await expectCode(joiner.call(), "permission-denied");
+  const joinerApp = apps[apps.length - 1];
+  const accept = httpsCallable(getFunctions(joinerApp, "europe-west1"), "acceptPasswordInvite");
+  await accept({ password: res.data.tempPassword });
+  const member = await adminGet(`offices/o1/members/${joiner.uid}`);
+  assert.equal(member.role, "STAJYER");
+  assert.equal(await adminGet("offices/o1/invites/yeni2@x.com"), null);
+});
