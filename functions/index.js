@@ -2416,6 +2416,35 @@ exports.reportChatMessage = onCall(
 
 // Ofis yöneticisi ya da platform yöneticisi şikayeti sonuçlandırır:
 // "dismiss" = işlem gerekmedi, "deleteMessage" = mesaj (ve dosyası) silinir.
+// Gizlilik Politikası m.10: sohbet şikayet kayıtları 90 gün sonra silinir.
+const CHAT_REPORT_RETENTION_DAYS = 90;
+
+async function purgeOldChatReports(nowMs = Date.now()) {
+  const cutoff = new Date(nowMs - CHAT_REPORT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const offices = await db.collection("offices").select().get();
+  let deleted = 0;
+  for (const office of offices.docs) {
+    const query = office.ref.collection("chatReports").where("createdAt", "<", cutoff);
+    for (;;) {
+      const snap = await query.limit(400).get();
+      if (snap.empty) break;
+      const batch = db.batch();
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      deleted += snap.size;
+    }
+  }
+  return deleted;
+}
+
+exports.purgeChatReports = onSchedule(
+  { schedule: "every day 03:30", timeZone: "Europe/Istanbul", region: "europe-west1", timeoutSeconds: 300 },
+  async () => {
+    const deleted = await purgeOldChatReports();
+    if (deleted > 0) console.log("Süresi dolan sohbet şikayeti silindi:", deleted);
+  }
+);
+
 exports.resolveChatReport = onCall(
   { region: "europe-west1", maxInstances: 5 },
   async (request) => {
