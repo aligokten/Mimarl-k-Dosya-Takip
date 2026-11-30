@@ -14,6 +14,14 @@ struct DashboardView: View {
 
     private var isWide: Bool { sizeClass != .compact }
 
+    static var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -41,6 +49,7 @@ struct DashboardView: View {
                         TodoCard()
                         StatusChartCard()
                         ServiceChartCard()
+                        if Self.isPhone { CalculatorLinksCard() }
                     }
                     ActivityCard()
                 }

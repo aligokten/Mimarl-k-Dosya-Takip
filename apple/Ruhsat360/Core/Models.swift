@@ -9,11 +9,13 @@ struct Office: Equatable {
     let subscriptionStatus: String?
     let ownerUid: String?
     let accessUntil: String?
+    let maxMembers: Int
 
     init(id: String, data: [String: Any]) {
         self.id = id
         ownerUid = data["ownerUid"] as? String
         accessUntil = data["accessUntil"] as? String
+        maxMembers = (data["maxMembers"] as? NSNumber)?.intValue ?? 10
         name = data["name"] as? String ?? "Ofis"
         plan = data["plan"] as? String
         accessStatus = data["accessStatus"] as? String
@@ -55,9 +57,15 @@ struct Member: Equatable {
     let displayName: String
     let role: String
     var mustChangePassword: Bool
+    var phone: String?
+    var title: String?
+    var annualLeaveQuota: Int?
 
     init(uid: String, data: [String: Any]) {
         self.uid = uid
+        phone = data["phone"] as? String
+        title = data["title"] as? String
+        annualLeaveQuota = (data["annualLeaveQuota"] as? NSNumber)?.intValue
         email = data["email"] as? String ?? ""
         displayName = data["displayName"] as? String ?? (data["email"] as? String ?? "")
         role = data["role"] as? String ?? "STAFF"

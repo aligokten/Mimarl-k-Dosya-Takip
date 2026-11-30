@@ -161,6 +161,7 @@ export interface LeaveRequest {
   reportDoctor?: string;
   reportFileUrl?: string; // Drive görüntüleme/indirme bağlantısı
   reportPreviewUrl?: string; // Drive gömülü önizleme (iframe)
+  reportStoragePath?: string; // uygulamadan taranan rapor (Storage, yalnızca sahibi ve yönetici)
   status: LeaveStatus;
   decidedByUid?: string;
   decidedByName?: string;
