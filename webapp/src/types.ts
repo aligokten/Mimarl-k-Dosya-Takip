@@ -368,7 +368,7 @@ export interface AppNotification {
   forUid: string;
   // tanımsız = "PROJE" (geriye dönük): proje bildirimlerinde projectId/projectName dolu olur.
   // "HATIRLATMA" = otomatik tarih/süre hatırlatması (Cloud Function üretir).
-  kind?: "PROJE" | "IZIN" | "HATIRLATMA";
+  kind?: "PROJE" | "IZIN" | "HATIRLATMA" | "SOHBET";
   projectId?: string;
   projectName?: string;
   contactId?: string; // vekaletname hatırlatmalarında ilgili kişi

@@ -63,6 +63,12 @@ struct CalculatorLinksCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Araçlar").font(.brand(.headline, weight: .semibold))
+            link(title: store.isAdmin ? "Ekip ve İzin" : "İzinlerim",
+                 detail: store.isAdmin ? "Üyeler, davet ve izin onayları" : "İzin bakiyesi ve talepler",
+                 systemImage: "person.3") {
+                TeamView(embedded: true)
+            }
+            Divider()
             link(title: "Uzmanlar", detail: "\(store.professionals.count) uzman · müellif ve taahhütname", systemImage: "person.badge.shield.checkmark") {
                 ProfessionalsView(embedded: true)
             }

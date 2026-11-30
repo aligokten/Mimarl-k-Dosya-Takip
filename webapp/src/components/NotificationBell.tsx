@@ -195,7 +195,7 @@ export default function NotificationBell() {
                   onClick={() => {
                     if (!n.read) markNotificationRead(n.id);
                     setOpen(false);
-                    if (n.kind === "IZIN") {
+                    if (n.kind === "IZIN" || n.kind === "SOHBET") {
                       navigate(app.me?.role === "ADMIN" ? "/ekip" : "/profil");
                     } else if (n.projectId) {
                       navigate(`/projeler/${n.projectId}`);
@@ -217,7 +217,7 @@ export default function NotificationBell() {
                     <span className="block text-sm text-slate-700 dark:text-slate-200">
                       <span className="font-semibold text-slate-900 dark:text-white">
                         {n.projectName ??
-                          (n.kind === "HATIRLATMA" ? "Hatırlatma" : "İzin")}
+                          (n.kind === "HATIRLATMA" ? "Hatırlatma" : n.kind === "SOHBET" ? "Sohbet şikayeti" : "İzin")}
                       </span>{" "}
                       — {n.text}
                     </span>

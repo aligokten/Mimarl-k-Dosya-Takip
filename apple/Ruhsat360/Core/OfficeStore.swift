@@ -24,6 +24,10 @@ final class OfficeStore {
     private(set) var professionals: [Professional] = []
     private(set) var mevzuat: [MevzuatDoc] = []
     private(set) var templates: [DocTemplate] = []
+    private(set) var chat: [ChatMessage] = []
+    private(set) var chatLoaded = false
+    private(set) var blockedUids: Set<String> = []
+    private(set) var chatReports: [ChatReport] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
 
@@ -164,6 +168,34 @@ final class OfficeStore {
                 self.professionals = list
             }
         })
+        listeners.append(office.collection("chat").order(by: "at", descending: true).limit(to: 100)
+            .addSnapshotListener { [weak self] snapshot, _ in
+                guard let docs = snapshot?.documents else { return }
+                let list = docs.map { ChatMessage(id: $0.documentID, data: $0.data()) }.reversed()
+                Task { @MainActor in
+                    guard let self, self.officeId == officeId else { return }
+                    self.chat = Array(list)
+                    self.chatLoaded = true
+                }
+            })
+        listeners.append(office.collection("chatPrefs").document(uid).addSnapshotListener { [weak self] snapshot, _ in
+            let blocked = Set(snapshot?.data()?["blockedUids"] as? [String] ?? [])
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.blockedUids = blocked
+            }
+        })
+        if isAdmin {
+            listeners.append(office.collection("chatReports").addSnapshotListener { [weak self] snapshot, _ in
+                guard let docs = snapshot?.documents else { return }
+                let list = docs.map { ChatReport(id: $0.documentID, data: $0.data()) }
+                    .sorted { $0.createdAt > $1.createdAt }
+                Task { @MainActor in
+                    guard let self, self.officeId == officeId else { return }
+                    self.chatReports = list
+                }
+            })
+        }
         listeners.append(office.collection("mevzuat").addSnapshotListener { [weak self] snapshot, _ in
             guard let docs = snapshot?.documents else { return }
             let list = docs.map { MevzuatDoc(id: $0.documentID, data: $0.data()) }
@@ -196,6 +228,10 @@ final class OfficeStore {
         professionals = []
         mevzuat = []
         templates = []
+        chat = []
+        chatLoaded = false
+        blockedUids = []
+        chatReports = []
         todos = []
         activity = []
         leaveRequests = []
@@ -328,6 +364,110 @@ final class OfficeStore {
             try await officeRef.collection("professionals").document(id).delete()
         } catch {
             throw SignInError("Uzman silinemedi: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Ofis sohbeti
+
+    var myUid: String? { uid }
+
+    func sendChat(text: String, senderName: String) async throws {
+        guard let officeRef, let uid else { throw SignInError("Ofis bulunamadı.") }
+        let value = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
+        guard !value.isEmpty else { return }
+        do {
+            try await officeRef.collection("chat").addDocument(data: [
+                "fromUid": uid,
+                "fromName": String(senderName.prefix(120)),
+                "text": value,
+                "at": ISO8601DateFormatter.webStyle.string(from: Date()),
+                "ts": FieldValue.serverTimestamp(),
+            ])
+        } catch {
+            throw SignInError("Mesaj gönderilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    func sendChatFile(data: Data, fileName: String, contentType: String, senderName: String) async throws {
+        guard let officeId, let officeRef, let uid else { throw SignInError("Ofis bulunamadı.") }
+        guard data.count < Self.maxDocumentBytes else { throw SignInError("Dosya 25 MB'tan büyük olamaz.") }
+        let safeName = String(fileName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_").prefix(200))
+        let path = "offices/\(officeId)/chat/\(UUID().uuidString.lowercased())-\(safeName)"
+        let metadata = StorageMetadata()
+        metadata.contentType = contentType
+        metadata.customMetadata = ["uid": uid]
+        let ref = Storage.storage().reference(withPath: path)
+        do {
+            _ = try await ref.putDataAsync(data, metadata: metadata)
+            let url = try await ref.downloadURL()
+            let kind = contentType.hasPrefix("image/") ? "image" : (contentType == "application/pdf" ? "pdf" : "file")
+            try await officeRef.collection("chat").addDocument(data: [
+                "fromUid": uid,
+                "fromName": String(senderName.prefix(120)),
+                "fileUrl": url.absoluteString,
+                "fileName": String(fileName.prefix(300)),
+                "fileKind": kind,
+                "storagePath": path,
+                "at": ISO8601DateFormatter.webStyle.string(from: Date()),
+                "ts": FieldValue.serverTimestamp(),
+            ])
+        } catch {
+            throw SignInError("Dosya gönderilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    /// Kendi mesajını gönderen, her mesajı yönetici siler.
+    func deleteChatMessage(_ message: ChatMessage) async throws {
+        guard let officeRef else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            if let path = message.storagePath {
+                try? await Storage.storage().reference(withPath: path).delete()
+            }
+            try await officeRef.collection("chat").document(message.id).delete()
+        } catch {
+            throw SignInError("Mesaj silinemedi: \(error.localizedDescription)")
+        }
+    }
+
+    func setBlocked(_ otherUid: String, blocked: Bool) async throws {
+        guard let officeRef, let uid else { throw SignInError("Ofis bulunamadı.") }
+        var list = blockedUids
+        if blocked { list.insert(otherUid) } else { list.remove(otherUid) }
+        do {
+            try await officeRef.collection("chatPrefs").document(uid).setData([
+                "blockedUids": Array(list).sorted(),
+                "updatedAt": ISO8601DateFormatter.webStyle.string(from: Date()),
+            ])
+            blockedUids = list
+        } catch {
+            throw SignInError("Engelleme kaydedilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    func reportChatMessage(_ message: ChatMessage, reason: ChatReportReason, note: String) async throws {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            _ = try await functions.httpsCallable("reportChatMessage").call([
+                "officeId": officeId,
+                "messageId": message.id,
+                "reason": reason.rawValue,
+                "note": note,
+            ])
+        } catch {
+            throw Self.readable(error, fallback: "Şikayet gönderilemedi.")
+        }
+    }
+
+    func resolveChatReport(_ report: ChatReport, deleteMessage: Bool) async throws {
+        guard let officeId else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            _ = try await functions.httpsCallable("resolveChatReport").call([
+                "officeId": officeId,
+                "reportId": report.id,
+                "action": deleteMessage ? "deleteMessage" : "dismiss",
+            ])
+        } catch {
+            throw Self.readable(error, fallback: "Şikayet sonuçlandırılamadı.")
         }
     }
 

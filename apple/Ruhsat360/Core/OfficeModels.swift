@@ -399,6 +399,7 @@ struct AppNotification: Identifiable {
         switch kind {
         case "IZIN": return "İzin"
         case "HATIRLATMA": return "Hatırlatma"
+        case "SOHBET": return "Sohbet şikayeti"
         default: return projectName ?? "Bildirim"
         }
     }
@@ -407,6 +408,7 @@ struct AppNotification: Identifiable {
         switch kind {
         case "IZIN": return "calendar.badge.clock"
         case "HATIRLATMA": return "alarm"
+        case "SOHBET": return "exclamationmark.bubble"
         default: return "folder"
         }
     }
@@ -845,5 +847,76 @@ func memberRoleLabel(_ role: String) -> String {
     case "ADMIN": return "Yönetici"
     case "STAJYER": return "Stajyer"
     default: return "Çalışan"
+    }
+}
+
+// MARK: - Ofis sohbeti
+
+/// offices/{id}/chat/{id} — web: ChatMessage.
+struct ChatMessage: Identifiable, Equatable {
+    enum FileKind: String { case image, pdf, file }
+    let id: String
+    let fromUid: String
+    let fromName: String
+    let text: String?
+    let fileUrl: String?
+    let fileName: String?
+    let fileKind: FileKind?
+    let storagePath: String?
+    let at: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        fromUid = field(data, "fromUid") ?? ""
+        fromName = field(data, "fromName") ?? "Üye"
+        text = field(data, "text")
+        fileUrl = field(data, "fileUrl")
+        fileName = field(data, "fileName")
+        fileKind = (data["fileKind"] as? String).flatMap(FileKind.init(rawValue:))
+        storagePath = field(data, "storagePath")
+        at = field(data, "at") ?? ""
+    }
+
+    var date: Date? { ISO8601DateFormatter.webStyle.date(from: at) ?? ISO8601DateFormatter().date(from: at) }
+    var url: URL? { fileUrl.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } }
+}
+
+enum ChatReportReason: String, CaseIterable, Identifiable {
+    case inappropriate = "UYGUNSUZ", harassment = "TACIZ", spam = "SPAM", other = "DIGER"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .inappropriate: return "Uygunsuz içerik"
+        case .harassment: return "Taciz / zorbalık"
+        case .spam: return "Spam"
+        case .other: return "Diğer"
+        }
+    }
+}
+
+/// offices/{id}/chatReports/{id} — yalnızca yönetici okur.
+struct ChatReport: Identifiable {
+    let id: String
+    let reason: ChatReportReason
+    let note: String?
+    let reporterName: String
+    let reportedName: String
+    let messageId: String?
+    let messageText: String?
+    let messageFileName: String?
+    let isOpen: Bool
+    let createdAt: String
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        reason = (data["reason"] as? String).flatMap(ChatReportReason.init(rawValue:)) ?? .other
+        note = field(data, "note")
+        reporterName = field(data, "reporterName") ?? "Üye"
+        reportedName = field(data, "reportedName") ?? "Üye"
+        messageId = field(data, "messageId")
+        messageText = field(data, "messageText")
+        messageFileName = field(data, "messageFileName")
+        isOpen = (data["status"] as? String) != "RESOLVED"
+        createdAt = field(data, "createdAt") ?? ""
     }
 }

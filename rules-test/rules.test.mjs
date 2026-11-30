@@ -386,3 +386,53 @@ test("yapılacaklar kişisel: başkasınınki okunamaz ve değiştirilemez", asy
   await assertFails(setDoc(doc(emp, "offices/o1/todos/t-x"), { uid: "owner", text: "sahte", done: false }));
   await assertFails(updateDoc(doc(emp, "offices/o1/todos/t-emp"), { uid: "owner" }));
 });
+
+// ---------- Ofis sohbeti ----------
+
+test("sohbet: üye kendi adına mesaj yazar, okur ve kendi mesajını siler", async () => {
+  const emp = as("emp", "emp@x.com");
+  const msg = { fromUid: "emp", fromName: "Emp", text: "Merhaba", at: "2026-11-30T10:00:00.000Z" };
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/chat/m1"), msg));
+  await assertSucceeds(getDocs(collection(emp, "offices/o1/chat")));
+  await assertSucceeds(deleteDoc(doc(emp, "offices/o1/chat/m1")));
+});
+
+test("AÇIK: sohbette başkası adına yazılamaz, mesaj düzenlenemez, başkasının mesajı silinemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/chat/m2"), { fromUid: "emp2", fromName: "E2", text: "x", at: "2026-11-30" });
+  });
+  const emp = as("emp", "emp@x.com");
+  await assertFails(setDoc(doc(emp, "offices/o1/chat/m3"), { fromUid: "emp2", fromName: "Sahte", text: "x", at: "2026-11-30" }));
+  await assertFails(setDoc(doc(emp, "offices/o1/chat/m4"), { fromUid: "emp", fromName: "Emp", text: "x", at: "2026-11-30", role: "ADMIN" }));
+  await assertFails(setDoc(doc(emp, "offices/o1/chat/m5"), { fromUid: "emp", fromName: "Emp", fileName: "a.pdf", fileKind: "file", storagePath: "offices/o2/chat/a.pdf", at: "2026-11-30" }));
+  await assertFails(updateDoc(doc(emp, "offices/o1/chat/m2"), { text: "değişti" }));
+  await assertFails(deleteDoc(doc(emp, "offices/o1/chat/m2")));
+  await assertSucceeds(deleteDoc(doc(as("owner", "owner@x.com"), "offices/o1/chat/m2")));
+});
+
+test("AÇIK: sohbete ofis dışından erişilemez", async () => {
+  const out = as("rnd", "random@z.com");
+  await assertFails(getDocs(collection(out, "offices/o1/chat")));
+  await assertFails(setDoc(doc(out, "offices/o1/chat/m6"), { fromUid: "rnd", fromName: "R", text: "x", at: "2026-11-30" }));
+});
+
+test("sohbet şikayetleri: yalnız ofis yöneticisi ve platform yöneticisi okur, kimse yazamaz", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/chatReports/r1"), { reporterUid: "emp", status: "OPEN" });
+  });
+  await assertSucceeds(getDoc(doc(as("owner", "owner@x.com"), "offices/o1/chatReports/r1")));
+  await assertSucceeds(getDoc(doc(as("padmin", "padmin@x.com"), "offices/o1/chatReports/r1")));
+  await assertFails(getDoc(doc(as("emp", "emp@x.com"), "offices/o1/chatReports/r1")));
+  await assertFails(setDoc(doc(as("emp", "emp@x.com"), "offices/o1/chatReports/r2"), { reporterUid: "emp" }));
+  await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1/chatReports/r1"), { status: "RESOLVED" }));
+});
+
+test("sohbet engelleme listesi yalnızca sahibine açık", async () => {
+  const emp = as("emp", "emp@x.com");
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/chatPrefs/emp"), { blockedUids: ["emp2"], updatedAt: "2026-11-30" }));
+  await assertSucceeds(getDoc(doc(emp, "offices/o1/chatPrefs/emp")));
+  await assertFails(getDoc(doc(as("emp2", "emp2@x.com"), "offices/o1/chatPrefs/emp")));
+  await assertFails(getDoc(doc(as("owner", "owner@x.com"), "offices/o1/chatPrefs/emp")));
+  await assertFails(setDoc(doc(emp, "offices/o1/chatPrefs/emp2"), { blockedUids: [] }));
+  await assertFails(setDoc(doc(emp, "offices/o1/chatPrefs/emp"), { blockedUids: ["emp2"], role: "ADMIN" }));
+});

@@ -232,6 +232,11 @@ service cloud.firestore {
         resource.data.forUid == request.auth.uid;
     }
 
+    // Platform yöneticisi tüm ofislerin sohbet şikayetlerini tek listede görür.
+    match /{path=**}/chatReports/{reportId} {
+      allow read: if isPlatformAdmin();
+    }
+
     match /userOfficeIndex/{uid} {
       allow read: if signedIn() &&
         (request.auth.uid == uid || isPlatformAdmin());
@@ -392,6 +397,42 @@ service cloud.firestore {
           );
       }
 
+      // Ofis içi sohbet. Mesaj yalnızca kendi adına yazılır, düzenlenmez;
+      // kendi mesajını gönderen, tüm mesajları ofis yöneticisi siler.
+      match /chat/{messageId} {
+        allow read: if hasOfficeAccess(officeId);
+        allow create: if hasOfficeAccess(officeId) &&
+          request.resource.data.fromUid == request.auth.uid &&
+          request.resource.data.keys().hasOnly(['fromUid', 'fromName', 'text', 'fileUrl', 'fileName', 'fileKind', 'storagePath', 'at', 'ts']) &&
+          request.resource.data.fromName is string && request.resource.data.fromName.size() <= 120 &&
+          request.resource.data.get('text', '') is string && request.resource.data.get('text', '').size() <= 4000 &&
+          request.resource.data.get('fileName', '') is string && request.resource.data.get('fileName', '').size() <= 300 &&
+          request.resource.data.get('fileKind', 'file') in ['image', 'pdf', 'file'] &&
+          (
+            !('storagePath' in request.resource.data) ||
+            request.resource.data.storagePath.matches('offices/' + officeId + '/chat/[^/]+')
+          );
+        allow update: if false;
+        allow delete: if isOfficeAdmin(officeId) ||
+          (hasOfficeAccess(officeId) && resource.data.fromUid == request.auth.uid);
+      }
+
+      // Sohbet şikayetleri: yalnızca sunucu (reportChatMessage) yazar;
+      // ofis yöneticisi ve platform yöneticisi okur.
+      match /chatReports/{reportId} {
+        allow read: if isOfficeAdmin(officeId) || isPlatformAdmin();
+        allow write: if false;
+      }
+
+      // Kişinin sohbette engellediği üyeler: yalnızca kendisi görür.
+      match /chatPrefs/{uid} {
+        allow read, delete: if hasOfficeAccess(officeId) && request.auth.uid == uid;
+        allow create, update: if hasOfficeAccess(officeId) && request.auth.uid == uid &&
+          request.resource.data.keys().hasOnly(['blockedUids', 'updatedAt']) &&
+          request.resource.data.blockedUids is list &&
+          request.resource.data.blockedUids.size() <= 200;
+      }
+
       match /mevzuat/{id} {
         allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
         allow write: if hasOfficeAccess(officeId) || isPlatformAdmin();
@@ -486,7 +527,7 @@ service cloud.firestore {
       // kendisini ve members/invites/notifications'ı da kapsayıp yukarıdaki
       // kısıtlamaları geçersiz kılıyordu.
       match /{sub}/{rest=**} {
-        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos']) &&
+        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos', 'chat', 'chatReports', 'chatPrefs']) &&
           (hasOfficeAccess(officeId) || isPlatformAdmin());
       }
     }

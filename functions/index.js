@@ -1303,6 +1303,7 @@ const STALE_TOKEN_ERRORS = new Set([
 function pushTitle(notification) {
   if (notification.kind === "IZIN") return "İzin";
   if (notification.kind === "HATIRLATMA") return "Hatırlatma";
+  if (notification.kind === "SOHBET") return "Sohbet şikayeti";
   return cleanText(notification.projectName, 120) || "Ruhsat360";
 }
 
@@ -1515,6 +1516,7 @@ exports.deleteMyAccount = onCall(
       if (step.action !== "missing") {
         await officeRef.collection("members").doc(uid).delete();
         await deleteQueryInBatches(officeRef.collection("notifications").where("forUid", "==", uid));
+        await officeRef.collection("chatPrefs").doc(uid).delete();
       }
     }
 
@@ -2261,5 +2263,207 @@ exports.createEmployeeInvite = onCall(
     });
     await batch.commit();
     return { email, tempPassword };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Ofis sohbeti: anlık bildirim, şikayet ve şikayet sonuçlandırma
+// ---------------------------------------------------------------------------
+// App Store kuralı 1.2 (kullanıcılar arası içerik): uygunsuz mesaj şikayet
+// edilebilir, kullanıcı engellenebilir, geliştirici şikayetleri görüp
+// müdahale edebilir. Şikayet ofis yöneticisine bildirim olarak düşer ve
+// platform yöneticisinin listesinde de görünür.
+
+const CHAT_REPORT_REASONS = ["UYGUNSUZ", "TACIZ", "SPAM", "DIGER"];
+
+async function deviceTokensFor(uids) {
+  const snaps = await Promise.all(
+    uids.map((u) => db.collection("userDevices").doc(u).collection("tokens").get())
+  );
+  const entries = [];
+  snaps.forEach((snap) => {
+    snap.docs.forEach((d) => {
+      const token = (d.data() || {}).token;
+      if (typeof token === "string" && token.length > 0) entries.push({ ref: d.ref, token });
+    });
+  });
+  return entries;
+}
+
+async function sendPush(entries, notification, data) {
+  for (let i = 0; i < entries.length; i += 500) {
+    const chunk = entries.slice(i, i + 500);
+    const response = await getMessaging().sendEachForMulticast({
+      tokens: chunk.map((e) => e.token),
+      notification,
+      data,
+      apns: { payload: { aps: { sound: "default" } } },
+    });
+    const stale = [];
+    response.responses.forEach((r, j) => {
+      if (!r.success && r.error && STALE_TOKEN_ERRORS.has(r.error.code)) stale.push(chunk[j].ref);
+    });
+    await Promise.all(stale.map((ref) => ref.delete().catch(() => {})));
+  }
+}
+
+exports.pushOnChatMessage = onDocumentCreated(
+  { document: "offices/{officeId}/chat/{messageId}", region: "europe-west1" },
+  async (event) => {
+    const message = (event.data && event.data.data()) || {};
+    const { officeId, messageId } = event.params;
+    const fromUid = cleanText(message.fromUid, 200);
+    if (!fromUid) return;
+    const officeRef = db.collection("offices").doc(officeId);
+    const [membersSnap, prefsSnap] = await Promise.all([
+      officeRef.collection("members").select().get(),
+      officeRef.collection("chatPrefs").get(),
+    ]);
+    if (!membersSnap.docs.some((d) => d.id === fromUid)) return;
+    const blockedBy = new Set(
+      prefsSnap.docs
+        .filter((d) => Array.isArray(d.get("blockedUids")) && d.get("blockedUids").includes(fromUid))
+        .map((d) => d.id)
+    );
+    const recipients = membersSnap.docs
+      .map((d) => d.id)
+      .filter((u) => u !== fromUid && !blockedBy.has(u));
+    if (recipients.length === 0) return;
+    const entries = await deviceTokensFor(recipients);
+    if (entries.length === 0) return;
+    const text = cleanText(message.text, 300);
+    const body = text || (message.fileKind === "image" ? "Fotoğraf gönderdi" : `Dosya: ${cleanText(message.fileName, 120) || "dosya"}`);
+    await sendPush(
+      entries,
+      { title: cleanText(message.fromName, 120) || "Ofis sohbeti", body },
+      { officeId, chatMessageId: messageId, kind: "SOHBET" }
+    );
+  }
+);
+
+exports.reportChatMessage = onCall(
+  { region: "europe-west1", maxInstances: 5 },
+  async (request) => {
+    const data = request.data || {};
+    const officeId = cleanText(data.officeId, 200);
+    const { uid, name, office, officeRef } = await requireOfficeMember(request, officeId);
+    const messageId = cleanText(data.messageId, 200);
+    if (!messageId) throw new HttpsError("invalid-argument", "Mesaj bilgisi eksik.");
+    const reason = CHAT_REPORT_REASONS.includes(data.reason) ? data.reason : "DIGER";
+    const note = cleanText(data.note, 1000) || null;
+
+    if (!(await consumeRateLimit(`chat-report:${uid}`, 20, 24 * 60 * 60))) {
+      throw new HttpsError("resource-exhausted", "Bugün çok fazla şikayet gönderdiniz. Yarın yeniden deneyin.");
+    }
+    const messageSnap = await officeRef.collection("chat").doc(messageId).get();
+    if (!messageSnap.exists) throw new HttpsError("not-found", "Mesaj bulunamadı ya da silinmiş.");
+    const message = messageSnap.data() || {};
+    if (message.fromUid === uid) {
+      throw new HttpsError("failed-precondition", "Kendi mesajınızı şikayet edemezsiniz.");
+    }
+
+    // Aynı kişi aynı mesajı bir kez şikayet eder (belge kimliği sabit).
+    const reportId = crypto.createHash("sha256").update(`${messageId}:${uid}`).digest("hex").slice(0, 32);
+    const reportRef = officeRef.collection("chatReports").doc(reportId);
+    const at = new Date().toISOString();
+    const created = await db.runTransaction(async (tx) => {
+      const existing = await tx.get(reportRef);
+      if (existing.exists) return false;
+      tx.set(reportRef, {
+        officeId,
+        officeName: cleanText(office.name, 200) || null,
+        messageId,
+        reason,
+        note,
+        reporterUid: uid,
+        reporterName: name,
+        reportedUid: cleanText(message.fromUid, 200) || null,
+        reportedName: cleanText(message.fromName, 120) || null,
+        // Mesaj silinse de incelenebilsin diye içerik kopyalanır.
+        messageText: cleanText(message.text, 4000) || null,
+        messageFileName: cleanText(message.fileName, 300) || null,
+        messageFileUrl: cleanText(message.fileUrl, 2000) || null,
+        messageAt: cleanText(message.at, 40) || null,
+        status: "OPEN",
+        createdAt: at,
+      });
+      return true;
+    });
+    if (!created) return { ok: true, duplicate: true };
+
+    const adminsSnap = await officeRef.collection("members").where("role", "==", "ADMIN").get();
+    const ownerUid = office.ownerUid;
+    const adminUids = new Set(adminsSnap.docs.map((d) => d.id));
+    if (ownerUid) adminUids.add(ownerUid);
+    adminUids.delete(uid);
+    const batch = db.batch();
+    adminUids.forEach((adminUid) => {
+      batch.set(officeRef.collection("notifications").doc(), {
+        forUid: adminUid,
+        kind: "SOHBET",
+        chatReportId: reportId,
+        text: `${name} bir sohbet mesajını şikayet etti (${message.fromName || "üye"}).`,
+        byName: name,
+        byUid: uid,
+        read: false,
+        at,
+      });
+    });
+    await batch.commit();
+    return { ok: true, reportId };
+  }
+);
+
+// Ofis yöneticisi ya da platform yöneticisi şikayeti sonuçlandırır:
+// "dismiss" = işlem gerekmedi, "deleteMessage" = mesaj (ve dosyası) silinir.
+exports.resolveChatReport = onCall(
+  { region: "europe-west1", maxInstances: 5 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    const data = request.data || {};
+    const officeId = cleanText(data.officeId, 200);
+    const reportId = cleanText(data.reportId, 200);
+    const action = data.action === "deleteMessage" ? "deleteMessage" : "dismiss";
+    if (!officeId || !reportId) throw new HttpsError("invalid-argument", "Şikayet bilgisi eksik.");
+
+    const uid = request.auth.uid;
+    const platformSnap = await db.collection("platformAdmins").doc(uid).get();
+    const isPlatformAdmin = platformSnap.exists && platformSnap.get("active") === true;
+    let byName;
+    let officeRef;
+    if (isPlatformAdmin) {
+      officeRef = db.collection("offices").doc(officeId);
+      byName = "Ruhsat360";
+    } else {
+      const member = await requireOfficeMember(request, officeId);
+      if (!member.isAdmin) throw new HttpsError("permission-denied", "Şikayetleri yalnızca yönetici sonuçlandırır.");
+      officeRef = member.officeRef;
+      byName = member.name;
+    }
+
+    const reportRef = officeRef.collection("chatReports").doc(reportId);
+    const reportSnap = await reportRef.get();
+    if (!reportSnap.exists) throw new HttpsError("not-found", "Şikayet bulunamadı.");
+    const report = reportSnap.data() || {};
+
+    if (action === "deleteMessage" && report.messageId) {
+      const messageRef = officeRef.collection("chat").doc(String(report.messageId));
+      const messageSnap = await messageRef.get();
+      if (messageSnap.exists) {
+        const storagePath = cleanText(messageSnap.get("storagePath"), 500);
+        if (storagePath && storagePath.startsWith(`offices/${officeId}/chat/`)) {
+          await admin.storage().bucket().file(storagePath).delete().catch(() => {});
+        }
+        await messageRef.delete();
+      }
+    }
+    await reportRef.update({
+      status: "RESOLVED",
+      action,
+      resolvedByUid: uid,
+      resolvedByName: byName,
+      resolvedAt: new Date().toISOString(),
+    });
+    return { ok: true };
   }
 );
