@@ -178,13 +178,15 @@ final class OfficeStore {
                     self.chatLoaded = true
                 }
             })
-        listeners.append(office.collection("chatPrefs").document(uid).addSnapshotListener { [weak self] snapshot, _ in
-            let blocked = Set(snapshot?.data()?["blockedUids"] as? [String] ?? [])
-            Task { @MainActor in
-                guard let self, self.officeId == officeId else { return }
-                self.blockedUids = blocked
-            }
-        })
+        if let uid {
+            listeners.append(office.collection("chatPrefs").document(uid).addSnapshotListener { [weak self] snapshot, _ in
+                let blocked = Set(snapshot?.data()?["blockedUids"] as? [String] ?? [])
+                Task { @MainActor in
+                    guard let self, self.officeId == officeId else { return }
+                    self.blockedUids = blocked
+                }
+            })
+        }
         if isAdmin {
             listeners.append(office.collection("chatReports").addSnapshotListener { [weak self] snapshot, _ in
                 guard let docs = snapshot?.documents else { return }
