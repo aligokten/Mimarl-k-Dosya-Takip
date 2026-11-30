@@ -2437,11 +2437,88 @@ async function purgeOldChatReports(nowMs = Date.now()) {
   return deleted;
 }
 
+// Gizlilik Politikası m.10: demo başvuruları 12 ay sonra silinir. Müşteriye
+// dönüşen başvurular (CUSTOMER) sözleşme kaydı olarak kalır. Kullanılmış
+// davetlerde (USED) ofis kaydı sürdüğü için yalnızca iletişim alanları silinir.
+const LEAD_RETENTION_DAYS = 365;
+
+async function purgeOldLeads(nowMs = Date.now()) {
+  const cutoff = new Date(nowMs - LEAD_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  let deleted = 0;
+  let stripped = 0;
+  const leads = await db.collection("platformLeads").where("createdAt", "<", cutoff).get();
+  for (const lead of leads.docs) {
+    if (lead.get("status") === "CUSTOMER") continue;
+    await lead.ref.delete();
+    deleted++;
+  }
+  const invites = await db.collection("platformInvites").where("createdAt", "<", cutoff).get();
+  for (const invite of invites.docs) {
+    if (invite.get("status") === "USED") {
+      if (invite.get("contactName") || invite.get("phone") || invite.get("message")) {
+        await invite.ref.update({
+          contactName: FieldValue.delete(),
+          phone: FieldValue.delete(),
+          message: FieldValue.delete(),
+          retentionStrippedAt: new Date(nowMs).toISOString(),
+        });
+        stripped++;
+      }
+      continue;
+    }
+    await invite.ref.delete();
+    deleted++;
+  }
+  return { deleted, stripped };
+}
+
 exports.purgeChatReports = onSchedule(
   { schedule: "every day 03:30", timeZone: "Europe/Istanbul", region: "europe-west1", timeoutSeconds: 300 },
   async () => {
     const deleted = await purgeOldChatReports();
     if (deleted > 0) console.log("Süresi dolan sohbet şikayeti silindi:", deleted);
+    const leads = await purgeOldLeads();
+    if (leads.deleted || leads.stripped) console.log("Süresi dolan demo başvurusu:", leads);
+  }
+);
+
+// Gizlilik Politikası m.10: ofis içeriği abonelik bitiminden 90 gün sonra
+// silinir. Silme otomatik değildir: süresi dolan ofisler Platform
+// Yönetimi'nde listelenir, platform yöneticisi ofis adını yazarak siler.
+const OFFICE_RETENTION_DAYS = 90;
+
+function officeRetentionEnd(office) {
+  const until = cleanText(office.accessUntil, 40);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
+  if (!m) return null;
+  const end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59);
+  return end + OFFICE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+}
+
+exports.deleteExpiredOffice = onCall(
+  { region: "europe-west1", maxInstances: 2, timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    const adminSnap = await db.collection("platformAdmins").doc(request.auth.uid).get();
+    if (!adminSnap.exists || adminSnap.get("active") !== true) {
+      throw new HttpsError("permission-denied", "Yalnızca platform yöneticisi.");
+    }
+    const data = request.data || {};
+    const officeId = cleanText(data.officeId, 200);
+    if (!officeId) throw new HttpsError("invalid-argument", "Ofis bilgisi eksik.");
+    const officeSnap = await db.collection("offices").doc(officeId).get();
+    if (!officeSnap.exists) throw new HttpsError("not-found", "Ofis bulunamadı.");
+    const office = officeSnap.data() || {};
+    if (cleanText(data.confirmName, 200) !== cleanText(office.name, 200)) {
+      throw new HttpsError("failed-precondition", "Ofis adı eşleşmiyor.");
+    }
+    const end = officeRetentionEnd(office);
+    if (isOfficeActiveData(office) || end === null || Date.now() < end) {
+      throw new HttpsError("failed-precondition", "Bu ofisin saklama süresi dolmadı.");
+    }
+    await deleteOfficeCompletely(officeId);
+    console.log("Saklama süresi dolan ofis silindi", officeId, "by", request.auth.uid);
+    return { ok: true };
   }
 );
 
