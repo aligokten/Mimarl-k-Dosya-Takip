@@ -725,6 +725,7 @@ export default function PlatformAdmin() {
     <div className="space-y-5">
       <AppReviewDemoCard />
       <ChatReportsCard />
+      <ExpiredOfficesCard offices={offices} onDeleted={refresh} />
       <div className={`${cardCls} p-6`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -1828,6 +1829,87 @@ function AppReviewDemoCard() {
         </div>
       )}
       {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+// Gizlilik Politikası m.10: ofis içeriği abonelik bitiminden 90 gün sonra
+// silinir. Silme otomatik değildir; burada listelenir ve platform yöneticisi
+// ofis adını yazarak siler (sunucu süreyi yeniden doğrular: deleteExpiredOffice).
+const OFFICE_RETENTION_DAYS = 90;
+
+function officeIsActive(o: OfficeRow): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  if (o.plan === "TRIAL" && o.accessUntil && o.accessUntil < today) return false;
+  const a = o.accessStatus;
+  const sub = o.subscriptionStatus;
+  return !a || a === "ACTIVE" || a === "TRIAL" || sub === "ACTIVE" || sub === "TRIAL";
+}
+
+function retentionEnd(o: OfficeRow): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(o.accessUntil || "");
+  if (!m) return null;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59) + OFFICE_RETENTION_DAYS * 86400000);
+}
+
+function ExpiredOfficesCard({ offices, onDeleted }: { offices: OfficeRow[]; onDeleted: () => void }) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const now = Date.now();
+  const expired = offices
+    .map((o) => ({ office: o, end: retentionEnd(o) }))
+    .filter(({ office, end }) => !officeIsActive(office) && end !== null && end.getTime() < now)
+    .sort((a, b) => (a.end!.getTime() - b.end!.getTime()));
+
+  if (expired.length === 0) return null;
+
+  async function remove(o: OfficeRow) {
+    const typed = window.prompt(
+      `"${o.name || o.id}" ofisi tüm projeleri, kişileri, evrakları ve sohbetiyle kalıcı olarak silinecek. Onaylamak için ofis adını yazın:`
+    );
+    if (typed === null) return;
+    setBusyId(o.id);
+    setError(null);
+    try {
+      const call = httpsCallable(functions(), "deleteExpiredOffice");
+      await call({ officeId: o.id, confirmName: typed.trim() });
+      onDeleted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className={`${cardCls} p-6`}>
+      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+        Saklama süresi dolan ofisler <span className="text-red-600">({expired.length})</span>
+      </h2>
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        Erişimi biteli {OFFICE_RETENTION_DAYS} günden fazla olan ofisler. Gizlilik Politikası gereği verileri silinmeli; silme geri alınamaz.
+      </p>
+      {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+      <ul className="mt-3 space-y-2">
+        {expired.map(({ office, end }) => (
+          <li key={office.id} className="flex items-center justify-between gap-3 rounded-2xl bg-white/60 p-3 text-sm dark:bg-white/[0.06]">
+            <div>
+              <div className="font-semibold text-slate-900 dark:text-white">{office.name || office.id}</div>
+              <div className="text-xs text-slate-500">
+                {office.ownerEmail} · erişim sonu {office.accessUntil} · silinmesi gereken tarih {end!.toISOString().slice(0, 10)}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === office.id}
+              onClick={() => void remove(office)}
+              className="shrink-0 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+            >
+              {busyId === office.id ? "Siliniyor..." : "Ofisi sil"}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
