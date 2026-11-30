@@ -20,7 +20,7 @@ final class OfficeStore {
     private(set) var invites: [PendingInvite] = []
     private(set) var isAdmin = false
     @ObservationIgnored private var uid: String?
-    private(set) var activity: [ActivityItem] = []
+    private(set) var activity: [OfficeActivity] = []
     private(set) var professionals: [Professional] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
@@ -135,7 +135,7 @@ final class OfficeStore {
         listeners.append(office.collection("activity").order(by: "at", descending: true).limit(to: 30)
             .addSnapshotListener { [weak self] snapshot, _ in
                 guard let docs = snapshot?.documents else { return }
-                let list = docs.map { ActivityItem(id: $0.documentID, data: $0.data()) }
+                let list = docs.map { OfficeActivity(id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in
                     guard let self, self.officeId == officeId else { return }
                     self.activity = list

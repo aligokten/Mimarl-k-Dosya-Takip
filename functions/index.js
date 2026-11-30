@@ -2185,6 +2185,10 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
       await syncPublicShare({ officeRef, officeId, office, project: result.project });
     }
   }
+  if (action === "setShare") {
+    const p = result.project || {};
+    return { changed: result.changed, shareToken: p.shareEnabled ? p.shareToken || null : null };
+  }
   return { changed: result.changed };
 });
 

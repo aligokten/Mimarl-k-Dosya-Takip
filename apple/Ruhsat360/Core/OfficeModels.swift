@@ -570,7 +570,7 @@ struct TodoItem: Identifiable, Hashable {
 }
 
 /// offices/{id}/activity/{id} — ekibin son hareketleri.
-struct ActivityItem: Identifiable {
+struct OfficeActivity: Identifiable {
     let id: String
     let projectId: String?
     let projectName: String?
