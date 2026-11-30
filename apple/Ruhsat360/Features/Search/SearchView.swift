@@ -4,7 +4,6 @@ import SwiftUI
 struct SearchView: View {
     @Environment(OfficeStore.self) private var store
     @State private var query = ""
-    @State private var professional: Professional?
 
     private var normalized: String { Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
@@ -29,7 +28,7 @@ struct SearchView: View {
     private var professionalHits: [Professional] {
         guard !normalized.isEmpty else { return [] }
         return store.professionals.filter {
-            Self.fold([$0.name, $0.profession, $0.company].compactMap { $0 }.joined(separator: " ")).contains(normalized)
+            Self.fold([$0.name, $0.role.label, $0.profession, $0.company].compactMap { $0 }.joined(separator: " ")).contains(normalized)
         }
     }
 
@@ -67,12 +66,8 @@ struct SearchView: View {
                 if !professionalHits.isEmpty {
                     Section("Uzmanlar") {
                         ForEach(professionalHits) { item in
-                            Button { professional = item } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name).foregroundStyle(Brand.ink)
-                                    Text([item.profession, item.company].compactMap { $0 }.joined(separator: " · "))
-                                        .font(.caption).foregroundStyle(Brand.muted)
-                                }
+                            NavigationLink(value: ProfessionalRoute(id: item.id)) {
+                                ProfessionalRow(professional: item)
                             }
                             .glassRow()
                         }
@@ -99,8 +94,8 @@ struct SearchView: View {
             .navigationDestination(for: ContactRoute.self) { route in
                 ContactRouteView(id: route.id)
             }
-            .sheet(item: $professional) { item in
-                ProfessionalSheet(professional: item)
+            .navigationDestination(for: ProfessionalRoute.self) { route in
+                ProfessionalRouteView(id: route.id)
             }
         }
     }
@@ -113,24 +108,21 @@ struct SearchView: View {
     }
 }
 
-/// Uzman özet kartı (ayrıntılı uzman sayfası Faz 6'da).
-struct ProfessionalSheet: View {
+struct ProfessionalRoute: Hashable { let id: String }
+
+/// Aramadan açılan uzman kartı (düzenleme formu sayfa olarak açılır).
+struct ProfessionalRouteView: View {
+    @Environment(OfficeStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    let professional: Professional
+    let id: String
+    @State private var editing: Professional?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Ad", value: professional.name)
-                    if let profession = professional.profession { LabeledContent("Meslek", value: profession) }
-                    if let company = professional.company { LabeledContent("Firma", value: company) }
-                }
-                .glassRow()
-            }
-            .brandBackground()
-            .navigationTitle("Uzman")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Kapat") { dismiss() } } }
+        if let pro = store.professionals.first(where: { $0.id == id }) {
+            ProfessionalDetailView(professional: pro, onEdit: { editing = pro }, onDeleted: { dismiss() })
+                .sheet(item: $editing) { ProfessionalFormView(professional: $0) }
+        } else {
+            ContentUnavailableView("Uzman bulunamadı", systemImage: "person.crop.rectangle")
         }
     }
 }

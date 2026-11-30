@@ -1,5 +1,6 @@
 // Dilekçe şablonu düzenleyicisinin saf DOM yardımcıları.
 // TemplateEditor.tsx'ten ayrı tutulur ki tarayıcıda bağımsız test edilebilsin.
+// Apple uygulamasındaki kopyası: apple/Ruhsat360/Resources/template-fill.js
 // Köşeli parantezli alan adı: [MÜŞTERİ ADI] gibi.
 export const TOKEN_RE = /\[([^\][\n]{1,60})\]/g;
 

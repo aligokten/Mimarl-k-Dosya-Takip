@@ -38,6 +38,10 @@ targets:
       - path: Ruhsat360
         excludes:
           - "**/*.entitlements"
+          - "Resources/*.js"
+      # Belge şablonu doldurma betiği derlenmez, paket kaynağı olarak kopyalanır.
+      - path: Ruhsat360/Resources/template-fill.js
+        buildPhase: resources
     dependencies:
       - package: Firebase
         product: FirebaseAuth

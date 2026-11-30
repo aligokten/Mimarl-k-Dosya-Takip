@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<style>
+/* web: index.css .doc-sheet ile aynı biçim */
+html, body { margin: 0; padding: 0; background: transparent; }
+body { padding: 16px; -webkit-text-size-adjust: 100%; }
+.doc-sheet {
+  box-sizing: border-box; max-width: 794px; margin: 0 auto; background: #fff;
+  padding: 48px 44px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25);
+  font-family: "Times New Roman", Times, Georgia, serif; font-size: 13.5px; line-height: 1.75; color: #111827;
+  overflow-wrap: break-word;
+}
+@media (max-width: 600px) { body { padding: 8px; } .doc-sheet { padding: 28px 20px; } }
+.doc-sheet h1 { text-align: center; font-size: 17px; font-weight: 700; letter-spacing: .04em; margin-bottom: 1.2em; }
+.doc-sheet h2, .doc-sheet h3 { text-align: center; font-weight: 700; margin: 1.1em 0 .4em; }
+.doc-sheet h2 { font-size: 14px; } .doc-sheet h3 { font-size: 13.5px; }
+.doc-sheet .sol { text-align: left; } .doc-sheet .sag { text-align: right; } .doc-sheet .orta { text-align: center; }
+.doc-sheet [data-token] { background: rgba(255,109,41,.14); border-radius: 3px; padding: 0 1px; }
+.doc-sheet [data-missing] { background: rgba(239,68,68,.14); border-radius: 3px; }
+.doc-sheet p { margin: .55em 0; text-align: justify; }
+.doc-sheet ul, .doc-sheet ol { padding-left: 1.5em; margin: .55em 0; list-style: disc; }
+.doc-sheet ol { list-style: decimal; }
+.doc-sheet table { border-collapse: collapse; width: 100%; margin: .7em 0; table-layout: fixed; }
+.doc-sheet th, .doc-sheet td { border: 1px solid #555; padding: 4px 7px; vertical-align: top; text-align: left; word-wrap: break-word; }
+.doc-sheet th { font-weight: 700; background: #f3f4f6; }
+.doc-sheet img { max-width: 100%; height: auto; }
+/* Çıktı: vurgu, gölge ve kenar boşlukları kalkar (sayfa kenarını yazdırma ayarı verir). */
+body.cikti { padding: 0; background: #fff; }
+body.cikti .doc-sheet { max-width: none; padding: 0; border-radius: 0; box-shadow: none; }
+body.cikti .doc-sheet [data-token], body.cikti .doc-sheet [data-missing] { background: none; padding: 0; }
+@media print {
+  body { padding: 0; background: #fff; }
+  .doc-sheet { max-width: none; padding: 0; border-radius: 0; box-shadow: none; }
+  .doc-sheet [data-token], .doc-sheet [data-missing] { background: none; padding: 0; }
+}
+</style>
+</head>
+<body><div class="doc-sheet" id="sheet"></div></body>
+</html>

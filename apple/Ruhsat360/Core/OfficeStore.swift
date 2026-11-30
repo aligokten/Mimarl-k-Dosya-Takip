@@ -22,6 +22,8 @@ final class OfficeStore {
     @ObservationIgnored private var uid: String?
     private(set) var activity: [OfficeActivity] = []
     private(set) var professionals: [Professional] = []
+    private(set) var mevzuat: [MevzuatDoc] = []
+    private(set) var templates: [DocTemplate] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
 
@@ -162,6 +164,24 @@ final class OfficeStore {
                 self.professionals = list
             }
         })
+        listeners.append(office.collection("mevzuat").addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { MevzuatDoc(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.mevzuat = list
+            }
+        })
+        listeners.append(office.collection("docTemplates").addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { DocTemplate(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.templates = list
+            }
+        })
     }
 
     func stop() {
@@ -174,6 +194,8 @@ final class OfficeStore {
         notifications = []
         members = []
         professionals = []
+        mevzuat = []
+        templates = []
         todos = []
         activity = []
         leaveRequests = []
@@ -272,6 +294,40 @@ final class OfficeStore {
             }
         } catch {
             throw SignInError("Kişi kaydedilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Uzmanlar (web gibi doğrudan; kurallar ofis üyelerine açık)
+
+    @discardableResult
+    func saveProfessional(_ professional: Professional) async throws -> String {
+        guard let officeRef else { throw SignInError("Ofis bulunamadı.") }
+        let fields = professional.editableFields
+        guard fields["name"] as? String != nil else { throw SignInError("Ad Soyad gerekli.") }
+        let collection = officeRef.collection("professionals")
+        do {
+            if professional.id.isEmpty {
+                var data: [String: Any] = fields.compactMapValues { $0 }
+                data["createdAt"] = ISO8601DateFormatter.webStyle.string(from: Date())
+                let ref = collection.document(UUID().uuidString.lowercased())
+                try await ref.setData(data)
+                return ref.documentID
+            } else {
+                let data: [String: Any] = fields.mapValues { $0 ?? FieldValue.delete() }
+                try await collection.document(professional.id).updateData(data)
+                return professional.id
+            }
+        } catch {
+            throw SignInError("Uzman kaydedilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    func deleteProfessional(id: String) async throws {
+        guard let officeRef else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            try await officeRef.collection("professionals").document(id).delete()
+        } catch {
+            throw SignInError("Uzman silinemedi: \(error.localizedDescription)")
         }
     }
 

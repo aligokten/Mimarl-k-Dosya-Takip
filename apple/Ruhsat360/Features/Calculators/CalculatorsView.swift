@@ -55,30 +55,45 @@ struct CalculatorRow: View {
     }
 }
 
-/// iPhone'da sekme çubuğunda yer kalmadığı için hesaplayıcılara ana sayfadan
-/// ulaşılır (iPad ve Mac'te kenar çubuğunda ayrı bölüm var).
+/// iPhone'da sekme çubuğunda yer kalmadığı için araçlara ana sayfadan
+/// ulaşılır (iPad ve Mac'te kenar çubuğunda "Araçlar" bölümü var).
 struct CalculatorLinksCard: View {
+    @Environment(OfficeStore.self) private var store
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Hesaplayıcılar").font(.brand(.headline, weight: .semibold))
-            NavigationLink {
-                RuhsatHesapView()
-            } label: {
-                CalculatorRow(title: "Ruhsat Hesap", detail: "Emsal, TAKS, alan, otopark, sığınak", systemImage: "building.columns")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+            Text("Araçlar").font(.brand(.headline, weight: .semibold))
+            link(title: "Uzmanlar", detail: "\(store.professionals.count) uzman · müellif ve taahhütname", systemImage: "person.badge.shield.checkmark") {
+                ProfessionalsView(embedded: true)
             }
-            .buttonStyle(.plain)
             Divider()
-            NavigationLink {
-                SuDeposuView()
-            } label: {
-                CalculatorRow(title: "Su Deposu", detail: "Yağmur, kullanım ve yangın suyu", systemImage: "drop")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+            link(title: "Şablonlar", detail: "Dilekçe ve taahhütnameyi doldur, PDF al", systemImage: "doc.text") {
+                TemplatesView(embedded: true)
             }
-            .buttonStyle(.plain)
+            Divider()
+            link(title: "Mevzuat", detail: "Mevzuat ve imar plan notları", systemImage: "books.vertical") {
+                MevzuatView(embedded: true)
+            }
+            Divider()
+            link(title: "Ruhsat Hesap", detail: "Emsal, TAKS, alan, otopark, sığınak", systemImage: "building.columns") {
+                RuhsatHesapView()
+            }
+            Divider()
+            link(title: "Su Deposu", detail: "Yağmur, kullanım ve yangın suyu", systemImage: "drop") {
+                SuDeposuView()
+            }
         }
         .glassCard()
+    }
+
+    private func link<D: View>(title: String, detail: String, systemImage: String, @ViewBuilder destination: @escaping () -> D) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            CalculatorRow(title: title, detail: detail, systemImage: systemImage)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
