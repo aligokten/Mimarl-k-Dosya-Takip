@@ -51,6 +51,7 @@ struct ProjectDetailView: View {
             locationSection
             peopleSection
             teamSection
+            ShareSection(project: project)
             servicesSection
             addServiceSection
             documentsSection

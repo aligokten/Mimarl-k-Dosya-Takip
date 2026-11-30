@@ -15,6 +15,8 @@ final class OfficeStore {
     private(set) var contacts: [String: Contact] = [:]
     private(set) var notifications: [AppNotification] = []
     private(set) var members: [OfficeMember] = []
+    private(set) var todos: [TodoItem] = []
+    private(set) var activity: [ActivityItem] = []
     private(set) var professionals: [Professional] = []
     private(set) var projectsLoaded = false
     private(set) var errorMessage: String?
@@ -83,6 +85,28 @@ final class OfficeStore {
         })
 
         startTeamListeners(office: office, officeId: officeId)
+        startHomeListeners(office: office, officeId: officeId, uid: uid)
+    }
+
+    private func startHomeListeners(office: DocumentReference, officeId: String, uid: String) {
+        listeners.append(office.collection("todos").whereField("uid", isEqualTo: uid).addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { TodoItem(id: $0.documentID, data: $0.data()) }
+                .sorted { $0.createdAt > $1.createdAt }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.todos = list
+            }
+        })
+        listeners.append(office.collection("activity").order(by: "at", descending: true).limit(to: 30)
+            .addSnapshotListener { [weak self] snapshot, _ in
+                guard let docs = snapshot?.documents else { return }
+                let list = docs.map { ActivityItem(id: $0.documentID, data: $0.data()) }
+                Task { @MainActor in
+                    guard let self, self.officeId == officeId else { return }
+                    self.activity = list
+                }
+            })
     }
 
     private func startTeamListeners(office: DocumentReference, officeId: String) {
@@ -116,6 +140,8 @@ final class OfficeStore {
         notifications = []
         members = []
         professionals = []
+        todos = []
+        activity = []
         projectsLoaded = false
         errorMessage = nil
     }
@@ -277,6 +303,80 @@ final class OfficeStore {
 
     func updateProject(_ projectId: String, draft: ProjectDraft) async throws {
         try await projectAction("updateInfo", projectId: projectId, ["project": draft.payload], fallback: "Proje kaydedilemedi.")
+    }
+
+    // MARK: - Takip bağlantısı
+
+    /// Panelin müşteri takip sayfası (web: #/takip/{token}).
+    static func publicShareURL(token: String) -> URL? {
+        URL(string: "https://panel.ruhsat360.com/#/takip/\(token)")
+    }
+
+    func setShare(projectId: String, enabled: Bool) async throws {
+        try await projectAction("setShare", projectId: projectId, ["enabled": enabled], fallback: "Takip bağlantısı değiştirilemedi.")
+    }
+
+    // MARK: - Yapılacaklar (kişisel; kurallar yalnızca sahibine açar)
+
+    private var todosCollection: CollectionReference? {
+        officeId.map { Firestore.firestore().collection("offices").document($0).collection("todos") }
+    }
+
+    func addTodo(_ text: String, uid: String) async throws {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, let todosCollection else { return }
+        try await todosCollection.addDocument(data: [
+            "uid": uid, "text": value, "done": false, "createdAt": ISO8601DateFormatter.webStyle.string(from: Date()),
+        ])
+    }
+
+    func setTodo(_ todo: TodoItem, done: Bool) async throws {
+        try await todosCollection?.document(todo.id).updateData(["done": done])
+    }
+
+    func updateTodo(_ todo: TodoItem, text: String) async throws {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        try await todosCollection?.document(todo.id).updateData(["text": value])
+    }
+
+    func deleteTodo(_ todo: TodoItem) async throws {
+        try await todosCollection?.document(todo.id).delete()
+    }
+
+    // MARK: - Ana sayfa hesapları (web: Dashboard ile aynı)
+
+    /// Devam eden hizmetlerin hedef tarihleri, evrak geçerlilikleri ve
+    /// vekaletname bitişleri; tarihe göre sıralı.
+    var datedItems: [DatedItem] {
+        var items: [DatedItem] = []
+        for project in projects {
+            for service in project.services where service.status == .ongoing {
+                guard let key = service.targetDate, let date = DateText.parse(key) else { continue }
+                items.append(DatedItem(
+                    id: "s-\(project.id)-\(service.id)", kind: .serviceTarget, date: date, dayKey: key,
+                    title: project.name, subtitle: serviceTypes[service.serviceTypeId]?.name ?? "Hizmet",
+                    projectId: project.id, contactId: nil
+                ))
+            }
+            for document in project.documents {
+                guard let key = document.expiryDate, let date = DateText.parse(key) else { continue }
+                items.append(DatedItem(
+                    id: "d-\(project.id)-\(document.id)", kind: .documentExpiry, date: date, dayKey: key,
+                    title: document.name, subtitle: "\(project.name) · evrak geçerliliği",
+                    projectId: project.id, contactId: nil
+                ))
+            }
+        }
+        for contact in contacts.values {
+            guard let key = contact.poaExpiryDate, let date = DateText.parse(key) else { continue }
+            items.append(DatedItem(
+                id: "p-\(contact.id)", kind: .poaExpiry, date: date, dayKey: key,
+                title: contact.name, subtitle: "Vekaletname bitişi",
+                projectId: nil, contactId: contact.id
+            ))
+        }
+        return items.sorted { $0.date < $1.date }
     }
 
     // MARK: - Evrak yükleme (Storage + Cloud Function)

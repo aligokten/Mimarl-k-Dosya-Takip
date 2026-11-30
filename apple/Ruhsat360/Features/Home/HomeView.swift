@@ -1,19 +1,30 @@
 import SwiftUI
 import AuthenticationServices
 
-/// Ana ekran: Projeler ve Kişiler sekmeleri. Ofis ve hesap bilgileri ayrı bir sayfada.
+/// Ana ekran. iPhone'da alt sekmeler; iPad ve Mac'te web paneldeki gibi
+/// sol kenar çubuğu (sidebarAdaptable). Ofis ve hesap bilgileri ayrı sayfada.
 struct HomeView: View {
     @Environment(SessionStore.self) private var session
     @State private var showAccount = false
     @State private var showNotifications = false
+    @SceneStorage("home.tab") private var tab = "home"
 
     var body: some View {
-        TabView {
-            ProjectsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
-                .tabItem { Label("Projeler", systemImage: "folder") }
-            ContactsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
-                .tabItem { Label("Kişiler", systemImage: "person.2") }
+        TabView(selection: $tab) {
+            Tab("Ana Sayfa", systemImage: "house", value: "home") {
+                DashboardView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            }
+            Tab("Projeler", systemImage: "folder", value: "projects") {
+                ProjectsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            }
+            Tab("Kişiler", systemImage: "person.2", value: "contacts") {
+                ContactsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            }
+            Tab(value: "search", role: .search) {
+                SearchView()
+            }
         }
+        .tabViewStyle(.sidebarAdaptable)
         .environment(session.officeData)
         .sheet(isPresented: $showAccount) {
             AccountView()

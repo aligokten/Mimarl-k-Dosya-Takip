@@ -5,8 +5,8 @@ name: Ruhsat360
 options:
   bundleIdPrefix: com.ruhsat360
   deploymentTarget:
-    iOS: "17.0"
-    macOS: "14.0"
+    iOS: "18.0"
+    macOS: "15.0"
   developmentLanguage: tr
   createIntermediateGroups: true
 

@@ -473,12 +473,20 @@ service cloud.firestore {
         allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
       }
 
+      // Yapılacaklar kişiseldir: yalnızca sahibi okur ve değiştirir.
+      match /todos/{id} {
+        allow read, delete: if hasOfficeAccess(officeId) && resource.data.uid == request.auth.uid;
+        allow update: if hasOfficeAccess(officeId) && resource.data.uid == request.auth.uid &&
+          request.resource.data.uid == request.auth.uid;
+        allow create: if hasOfficeAccess(officeId) && request.resource.data.uid == request.auth.uid;
+      }
+
       // Diğer tüm alt koleksiyonlar (chat, serviceTypes, docTemplates, ...).
       // {document=**} kullanılmaz: rules v2'de bu desen ofis belgesinin
       // kendisini ve members/invites/notifications'ı da kapsayıp yukarıdaki
       // kısıtlamaları geçersiz kılıyordu.
       match /{sub}/{rest=**} {
-        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts']) &&
+        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos']) &&
           (hasOfficeAccess(officeId) || isPlatformAdmin());
       }
     }
