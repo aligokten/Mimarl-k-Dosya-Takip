@@ -117,7 +117,7 @@ private struct HesapWebView: PlatformRepresentable {
             }
             if url.scheme == "https" || url.scheme == "mailto" {
                 #if os(iOS)
-                UIApplication.shared.open(url)
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
                 #else
                 NSWorkspace.shared.open(url)
                 #endif
