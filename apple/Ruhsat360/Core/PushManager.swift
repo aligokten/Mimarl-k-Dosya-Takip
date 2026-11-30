@@ -20,6 +20,7 @@ import AppKit
 @MainActor
 final class PushManager: NSObject {
     static let shared = PushManager()
+    var pendingChat = false
 
     private var uid: String?
     private var token: String?
@@ -99,6 +100,29 @@ extension PushManager: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
+    }
+
+    /// Bildirime dokunulunca: sohbet bildirimiyse Sohbet sekmesine geçilir.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let info = response.notification.request.content.userInfo
+        guard (info["kind"] as? String) == "SOHBET", info["chatMessageId"] != nil else { return }
+        await MainActor.run {
+            PushManager.shared.pendingChat = true
+            NotificationCenter.default.post(name: PushManager.openChat, object: nil)
+        }
+    }
+}
+
+extension PushManager {
+    static let openChat = Notification.Name("ruhsat360.openChat")
+
+    /// Uygulama bildirimle soğuk açıldıysa ana ekran ilk görünüşte bakar.
+    func consumePendingChat() -> Bool {
+        defer { pendingChat = false }
+        return pendingChat
     }
 }
 

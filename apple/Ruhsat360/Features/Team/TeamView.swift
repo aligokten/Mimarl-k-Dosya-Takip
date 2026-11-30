@@ -15,6 +15,8 @@ struct TeamView: View {
     @Environment(SessionStore.self) private var session
     var onShowAccount: () -> Void = {}
     var onShowNotifications: () -> Void = {}
+    /// iPhone ana sayfasındaki Araçlar kartından açıldığında true.
+    var embedded = false
 
     @State private var showLeaveForm = false
     @State private var showInvite = false
@@ -32,7 +34,14 @@ struct TeamView: View {
     private var pending: [LeaveRequest] { store.leaveRequests.filter { $0.status == .pending && $0.memberUid != myUid } }
 
     var body: some View {
-        NavigationStack {
+        if embedded {
+            content
+        } else {
+            NavigationStack { content }
+        }
+    }
+
+    private var content: some View {
             List {
                 myLeaveSection
                 if store.isAdmin {
@@ -47,9 +56,11 @@ struct TeamView: View {
             .brandBackground()
             .navigationTitle(store.isAdmin ? "Ekip ve İzin" : "İzinlerim")
             .toolbar {
-                ToolbarItemGroup {
-                    NotificationsButton(action: onShowNotifications)
-                    Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
+                if !embedded {
+                    ToolbarItemGroup {
+                        NotificationsButton(action: onShowNotifications)
+                        Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
+                    }
                 }
             }
             .sheet(isPresented: $showLeaveForm) { LeaveRequestForm() }
@@ -101,7 +112,6 @@ struct TeamView: View {
                 Text("Kişi ofise erişimini kaybeder; projelerdeki kayıtları kalır.")
             }
             .quickLookPreview($reportPreview)
-        }
     }
 
     // MARK: - Bölümler

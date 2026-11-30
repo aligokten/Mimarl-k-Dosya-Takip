@@ -856,3 +856,54 @@ test("çalışan daveti: yalnızca yönetici; şifre özetlenir ve davetle giri�
   assert.equal(member.role, "STAJYER");
   assert.equal(await adminGet("offices/o1/invites/yeni2@x.com"), null);
 });
+
+// ---------------------------------------------------------------------------
+// Ofis sohbeti: şikayet ve sonuçlandırma (Faz 8)
+// ---------------------------------------------------------------------------
+
+function callerFn(name) {
+  const app = apps[apps.length - 1];
+  return httpsCallable(getFunctions(app, "europe-west1"), name);
+}
+
+test("sohbet şikayeti: kayıt ve yönetici bildirimi oluşur, tekrar şikayet çoğalmaz, kendi mesajı şikayet edilemez", async () => {
+  const reporter = await projectCaller("sikayet@x.com");
+  const report = callerFn("reportChatMessage");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/chat/m1"), { fromUid: "owner", fromName: "Yönetici", text: "Kaba mesaj", at: "2026-11-30T10:00:00.000Z" });
+    await setDoc(doc(ctx.firestore(), "offices/o1/chat/m2"), { fromUid: reporter.uid, fromName: "Ben", text: "kendi", at: "2026-11-30T10:00:00.000Z" });
+  });
+
+  const res = await report({ officeId: "o1", messageId: "m1", reason: "TACIZ", note: "Lütfen bakın" });
+  const stored = await adminGet(`offices/o1/chatReports/${res.data.reportId}`);
+  assert.equal(stored.status, "OPEN");
+  assert.equal(stored.reason, "TACIZ");
+  assert.equal(stored.reportedUid, "owner");
+  assert.equal(stored.messageText, "Kaba mesaj");
+  assert.equal(stored.reporterUid, reporter.uid);
+
+  const notes = await listDocs("offices/o1/notifications");
+  assert.ok(notes.some((n) => n.forUid === "owner" && n.kind === "SOHBET"));
+
+  const again = await report({ officeId: "o1", messageId: "m1", reason: "SPAM" });
+  assert.equal(again.data.duplicate, true);
+  await expectCode(report({ officeId: "o1", messageId: "m2" }), "failed-precondition");
+  await expectCode(report({ officeId: "o1", messageId: "yok" }), "not-found");
+});
+
+test("sohbet şikayeti: çalışan sonuçlandıramaz; yönetici mesajı siler", async () => {
+  const reporter = await projectCaller("sikayet2@x.com");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/chat/m3"), { fromUid: "owner", fromName: "Y", text: "x", at: "2026-11-30" });
+  });
+  const res = await callerFn("reportChatMessage")({ officeId: "o1", messageId: "m3", reason: "UYGUNSUZ" });
+  await expectCode(callerFn("resolveChatReport")({ officeId: "o1", reportId: res.data.reportId, action: "deleteMessage" }), "permission-denied");
+  void reporter;
+
+  await projectCaller("yonetici3@x.com", "ADMIN");
+  await callerFn("resolveChatReport")({ officeId: "o1", reportId: res.data.reportId, action: "deleteMessage" });
+  assert.equal(await adminGet("offices/o1/chat/m3"), null);
+  const stored = await adminGet(`offices/o1/chatReports/${res.data.reportId}`);
+  assert.equal(stored.status, "RESOLVED");
+  assert.equal(stored.action, "deleteMessage");
+});

@@ -12,6 +12,7 @@ import { httpsCallable } from "firebase/functions";
 import { markPlatformMessageRead, now, useApp } from "../data";
 import { cardCls, inputCls, labelCls, primaryBtnCls } from "../ui";
 import type { PlatformMessage } from "../types";
+import ChatReportsCard from "../components/ChatReportsCard";
 
 type AccessStatus = "ACTIVE" | "SUSPENDED" | "PAST_DUE" | "CANCELLED";
 type PlanCode = "TRIAL" | "STARTER" | "PRO" | "ENTERPRISE";
@@ -723,6 +724,7 @@ export default function PlatformAdmin() {
   return (
     <div className="space-y-5">
       <AppReviewDemoCard />
+      <ChatReportsCard />
       <div className={`${cardCls} p-6`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>

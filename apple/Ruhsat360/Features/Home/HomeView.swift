@@ -20,9 +20,14 @@ struct HomeView: View {
             Tab("Kişiler", systemImage: "person.2", value: "contacts") {
                 ContactsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
             }
+            Tab("Sohbet", systemImage: "bubble.left.and.bubble.right", value: "chat") {
+                ChatView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            }
+            // iPhone'da sekme çubuğu 5 sekmeyle sınırlı: Ekip ana sayfadaki Araçlar kartında.
             Tab(session.isAdmin ? "Ekip" : "İzinlerim", systemImage: "person.3", value: "team") {
                 TeamView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
             }
+            .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
             // iPhone'da 5'ten fazla sekme "Diğer"e düşer; araçlar orada ana
             // sayfadaki karttan açılır. iPad ve Mac'te kenar çubuğunda bölüm.
             TabSection("Araçlar") {
@@ -49,6 +54,14 @@ struct HomeView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .environment(session.officeData)
+        // Sohbet bildirimine dokununca Sohbet sekmesi açılır.
+        .onAppear {
+            if PushManager.shared.consumePendingChat() { tab = "chat" }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PushManager.openChat)) { _ in
+            _ = PushManager.shared.consumePendingChat()
+            tab = "chat"
+        }
         .sheet(isPresented: $showAccount) {
             AccountView()
         }

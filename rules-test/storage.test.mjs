@@ -125,6 +125,20 @@ test("sohbet: dosyayı yalnızca ofis yöneticisi silebilir", async () => {
   await assertSucceeds(storageAs("adm").ref(chatPath("o1")).delete());
 });
 
+test("sohbet: kişi kendi yüklediği dosyayı siler, başkasınınkini silemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.storage().ref(chatPath("o1", "kendi.pdf")).put(PDF, { contentType: "application/pdf", customMetadata: { uid: "emp" } });
+    await ctx.storage().ref(chatPath("o1", "baskasi.pdf")).put(PDF, { contentType: "application/pdf", customMetadata: { uid: "adm" } });
+  });
+  await assertSucceeds(storageAs("emp").ref(chatPath("o1", "kendi.pdf")).delete());
+  await assertFails(storageAs("emp").ref(chatPath("o1", "baskasi.pdf")).delete());
+});
+
+test("AÇIK: sohbet dosyası başkası adına (uid meta verisi) yüklenemez", async () => {
+  await assertFails(storageAs("emp").ref(chatPath("o1", "sahte.pdf")).put(PDF, { contentType: "application/pdf", customMetadata: { uid: "adm" } }));
+  await assertSucceeds(storageAs("emp").ref(chatPath("o1", "dogru.pdf")).put(PDF, { contentType: "application/pdf", customMetadata: { uid: "emp" } }));
+});
+
 test("AÇIK: eski chat/ ve mevzuat/ yollarına yeni dosya yüklenemez", async () => {
   const storage = storageAs("emp");
   await assertFails(storage.ref("chat/yeni.pdf").put(PDF, { contentType: "application/pdf" }));

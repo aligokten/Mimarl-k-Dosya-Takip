@@ -408,7 +408,7 @@ async function acceptEmployeeInviteForUser(
   };
 }
 
-function currentOfficeId(): string | null {
+export function currentOfficeId(): string | null {
   const office = state.office as (Office & { id?: string; officeId?: string }) | null;
   return office?.officeId || office?.id || null;
 }
@@ -1514,6 +1514,8 @@ export async function sendChatFile(file: File) {
   const r = storageRef(storage(), path);
   await uploadBytes(r, file, {
     contentType: file.type || "application/octet-stream",
+    // Yükleyen kişi kendi mesajını silerken dosyayı da silebilsin.
+    customMetadata: { uid: who.uid },
   });
   const fileUrl = await getDownloadURL(r);
   const kind = file.type.startsWith("image/")

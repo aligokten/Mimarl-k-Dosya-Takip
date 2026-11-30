@@ -14,6 +14,7 @@ import {
   updateLeaveRequestDates,
   useApp,
   openStorageDocument,
+  currentOfficeId,
 } from "../data";
 import { cardCls, inputCls, labelCls, primaryBtnCls, secondaryBtnCls } from "../ui";
 import PageTitle from "../components/PageTitle";
@@ -29,6 +30,7 @@ import {
   type MemberRole,
 } from "../types";
 import { Avatar } from "../App";
+import ChatReportsCard from "../components/ChatReportsCard";
 
 
 
@@ -90,6 +92,8 @@ export default function Team() {
         title="Ekip Yönetimi"
         subtitle={`Ofisinizde ${total}/${limit} kullanıcı (üye + bekleyen).`}
       />
+
+      <ChatReportsCard officeId={currentOfficeId() || undefined} />
 
       <div className="flex gap-1 overflow-x-auto">
         <button

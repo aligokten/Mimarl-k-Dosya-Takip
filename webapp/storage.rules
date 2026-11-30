@@ -82,11 +82,18 @@ service firebase.storage {
     // Ofis içi sohbet dosyaları: offices/{officeId}/chat/{dosya}
     // Yalnızca ofisin aktif üyeleri; en fazla 25 MB; üzerine yazılamaz.
     // Sohbeti temizleme (dosyaları silme) yalnızca ofis yöneticisine açık.
+    // Dosya meta verisindeki uid yükleyeni gösterir; kişi kendi dosyasını
+    // (mesajını silerken) silebilir.
     match /offices/{officeId}/chat/{fileName} {
       allow read: if hasOfficeAccess(officeId);
       allow create: if resource == null && hasOfficeAccess(officeId) &&
-        request.resource.size < 25 * 1024 * 1024;
-      allow delete: if isOfficeAdmin(officeId);
+        request.resource.size < 25 * 1024 * 1024 &&
+        request.resource.metadata.get('uid', request.auth.uid) == request.auth.uid;
+      allow delete: if isOfficeAdmin(officeId) ||
+        (
+          hasOfficeAccess(officeId) &&
+          resource.metadata.get('uid', '') == request.auth.uid
+        );
       allow update: if false;
     }
 
