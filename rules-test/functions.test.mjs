@@ -907,3 +907,38 @@ test("sohbet şikayeti: çalışan sonuçlandıramaz; yönetici mesajı siler", 
   assert.equal(stored.status, "RESOLVED");
   assert.equal(stored.action, "deleteMessage");
 });
+
+// ---------------------------------------------------------------------------
+// Saklama süresi dolan ofisin silinmesi (Gizlilik Politikası m.10)
+// ---------------------------------------------------------------------------
+
+test("deleteExpiredOffice: yalnız platform yöneticisi, ad onayı ve dolmuş süreyle siler", async () => {
+  // Çalışan çağıramaz.
+  await staffCaller("silen-personel@x.com");
+  await expectCode(callerFn("deleteExpiredOffice")({ officeId: "o1", confirmName: "Test Ofis" }), "permission-denied");
+
+  const padmin = await staffCaller("platform@x.com", { member: false });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `platformAdmins/${padmin.uid}`), { active: true });
+  });
+  const del = callerFn("deleteExpiredOffice");
+
+  // Etkin ofis silinemez.
+  await expectCode(del({ officeId: "o1", confirmName: "Test Ofis" }), "failed-precondition");
+
+  // Erişimi biteli 90 günü geçmemiş ofis silinemez.
+  const recent = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { accessStatus: "CANCELLED", subscriptionStatus: "CANCELLED", accessUntil: recent }, { merge: true });
+  });
+  await expectCode(del({ officeId: "o1", confirmName: "Test Ofis" }), "failed-precondition");
+
+  // Süresi dolmuş: yanlış adla silinmez, doğru adla silinir.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { accessUntil: "2025-01-01" }, { merge: true });
+  });
+  await expectCode(del({ officeId: "o1", confirmName: "Yanlış" }), "failed-precondition");
+  await del({ officeId: "o1", confirmName: "Test Ofis" });
+  assert.equal(await adminGet("offices/o1"), null);
+  assert.equal(await adminGet("offices/o1/projects/p1"), null);
+});
