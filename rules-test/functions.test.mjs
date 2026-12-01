@@ -9,7 +9,7 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword } from "firebase/auth";
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from "firebase/functions";
 import { getStorage, connectStorageEmulator, ref, uploadBytes } from "firebase/storage";
-import { doc, getDoc, setDoc, collection, getDocs } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
 
 const PROJECT_ID = "demo-ruhsat360";
 let env;
@@ -602,7 +602,11 @@ async function verifiedCaller(email) {
     body: JSON.stringify({ localId: cred.user.uid, emailVerified: true }),
   });
   await cred.user.getIdToken(true);
-  return { uid: cred.user.uid, createOffice: () => httpsCallable(fns, "createOfficeFromInvite")({}) };
+  return {
+    uid: cred.user.uid,
+    createOffice: () => httpsCallable(fns, "createOfficeFromInvite")({}),
+    call: (name, data = {}) => httpsCallable(fns, name)(data),
+  };
 }
 
 test("ofis kurulumu: paket bilgisi davetten gelir, davet tek kullanımlık olur", async () => {
@@ -941,4 +945,112 @@ test("deleteExpiredOffice: yalnız platform yöneticisi, ad onayı ve dolmuş s�
   await del({ officeId: "o1", confirmName: "Test Ofis" });
   assert.equal(await adminGet("offices/o1"), null);
   assert.equal(await adminGet("offices/o1/projects/p1"), null);
+});
+
+
+// ---------------------------------------------------------------------------
+// Uygulamadan deneme ofisi ve App Store aboneliği
+// ---------------------------------------------------------------------------
+
+// Emülatörde imza doğrulaması kapalıdır (functions/.env.local); yük JWS
+// biçiminde ama imzasız gönderilir.
+function fakeJws(payload) {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  return `${enc({ alg: "ES256" })}.${enc(payload)}.imza`;
+}
+
+test("createTrialOffice: 7 günlük deneme ofisi açılır, ikinci deneme açılamaz", async () => {
+  const me = await verifiedCaller("deneme@z.com");
+  const res = await me.call("createTrialOffice", { officeName: "Deneme Mimarlık", displayName: "Ayşe", phone: "0555" });
+  const officeId = res.data.officeId;
+  const office = await adminGet(`offices/${officeId}`);
+  assert.equal(office.plan, "TRIAL");
+  assert.equal(office.name, "Deneme Mimarlık");
+  assert.equal(office.ownerUid, me.uid);
+  assert.equal(typeof office.appAccountToken, "string");
+  const days = (Date.parse(office.accessUntil) - Date.now()) / 86400000;
+  assert.ok(days > 5 && days < 8, `deneme süresi ${days}`);
+  const member = await adminGet(`offices/${officeId}/members/${me.uid}`);
+  assert.equal(member.role, "ADMIN");
+  assert.equal(member.displayName, "Ayşe");
+  await expectCode(me.call("createTrialOffice", { officeName: "İkinci" }), "already-exists");
+
+  // Hesap silinip aynı e-posta ile yeniden kayıt olunsa da deneme tekrar açılmaz.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await deleteDoc(doc(ctx.firestore(), `userOfficeIndex/${me.uid}`));
+    await deleteDoc(doc(ctx.firestore(), `offices/${officeId}`));
+  });
+  await expectCode(me.call("createTrialOffice", { officeName: "Üçüncü" }), "failed-precondition");
+});
+
+test("verifyAppStorePurchase: yönetici satın alır, ofis App Store paketiyle açılır", async () => {
+  const me = await verifiedCaller("abone@z.com");
+  const { data } = await me.call("createTrialOffice", { officeName: "Abone Ofis" });
+  const officeId = data.officeId;
+  const office = await adminGet(`offices/${officeId}`);
+  const expires = Date.now() + 30 * 86400000;
+  const tx = {
+    productId: "com.ruhsat360.ofis.aylik",
+    originalTransactionId: "1000",
+    transactionId: "1001",
+    expiresDate: expires,
+    appAccountToken: office.appAccountToken,
+    environment: "Sandbox",
+  };
+  const res = await me.call("verifyAppStorePurchase", { officeId, signedTransaction: fakeJws(tx) });
+  assert.equal(res.data.active, true);
+  const after = await adminGet(`offices/${officeId}`);
+  assert.equal(after.plan, "APPSTORE");
+  assert.equal(after.accessStatus, "ACTIVE");
+  assert.equal(after.accessUntil, new Date(expires).toISOString().slice(0, 10));
+  assert.equal(after.appStore.originalTransactionId, "1000");
+  assert.equal((await adminGet("appStoreSubscriptions/1000")).officeId, officeId);
+
+  // Bilinmeyen ürün, başka ofisin belirteci reddedilir.
+  await expectCode(me.call("verifyAppStorePurchase", { officeId, signedTransaction: fakeJws({ ...tx, productId: "x" }) }), "invalid-argument");
+  await expectCode(me.call("verifyAppStorePurchase", { officeId, signedTransaction: fakeJws({ ...tx, appAccountToken: "00000000-0000-0000-0000-000000000000" }) }), "permission-denied");
+
+  // Aynı Apple aboneliği ikinci bir ofisi açamaz.
+  const other = await verifiedCaller("baska@z.com");
+  const second = await other.call("createTrialOffice", { officeName: "Başka Ofis" });
+  const otherOffice = await adminGet(`offices/${second.data.officeId}`);
+  await expectCode(
+    other.call("verifyAppStorePurchase", { officeId: second.data.officeId, signedTransaction: fakeJws({ ...tx, appAccountToken: otherOffice.appAccountToken }) }),
+    "already-exists"
+  );
+});
+
+test("verifyAppStorePurchase: çalışan satın alma bildiremez", async () => {
+  const staff = await staffCaller("abone-personel@x.com");
+  const fn = httpsCallable(getFunctions(apps[apps.length - 1], "europe-west1"), "verifyAppStorePurchase");
+  await expectCode(fn({ officeId: "o1", signedTransaction: fakeJws({ productId: "com.ruhsat360.ofis.aylik" }) }), "permission-denied");
+  void staff;
+});
+
+test("appStoreNotifications: iade bildirimi ofisin erişimini kapatır", async () => {
+  const me = await verifiedCaller("iade@z.com");
+  const { data } = await me.call("createTrialOffice", { officeName: "İade Ofis" });
+  const officeId = data.officeId;
+  const office = await adminGet(`offices/${officeId}`);
+  const tx = {
+    productId: "com.ruhsat360.ofis.yillik",
+    originalTransactionId: "2000",
+    transactionId: "2001",
+    expiresDate: Date.now() + 365 * 86400000,
+    appAccountToken: office.appAccountToken,
+  };
+  await me.call("verifyAppStorePurchase", { officeId, signedTransaction: fakeJws(tx) });
+  const notification = {
+    notificationType: "REFUND",
+    data: { signedTransactionInfo: fakeJws({ ...tx, revocationDate: Date.now() }) },
+  };
+  const res = await fetch(`http://127.0.0.1:5001/${PROJECT_ID}/europe-west1/appStoreNotifications`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ signedPayload: fakeJws(notification) }),
+  });
+  assert.equal(res.status, 200);
+  const after = await adminGet(`offices/${officeId}`);
+  assert.equal(after.accessStatus, "REVOKED");
+  assert.equal(after.appStore.revoked, true);
 });

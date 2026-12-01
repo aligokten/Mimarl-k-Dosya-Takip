@@ -8,6 +8,7 @@ struct SignInView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var errorMessage: String?
+    @State private var showSignUp = false
 
     var body: some View {
         ScrollView {
@@ -63,7 +64,8 @@ struct SignInView: View {
                     Rectangle().fill(Brand.hairline).frame(height: 1)
                 }
 
-                Text("Ofis yöneticisiyseniz Apple veya Google ile girin")
+                Text("Ofis yöneticisiyseniz ya da yeni ofis açacaksanız Apple veya Google ile devam edin")
+                    .multilineTextAlignment(.center)
                     .font(.brand(.footnote))
                     .foregroundStyle(Brand.muted)
                     .frame(maxWidth: .infinity)
@@ -90,6 +92,18 @@ struct SignInView: View {
                 .buttonStyle(.brandSecondary)
                 .disabled(busy)
 
+                Button {
+                    showSignUp = true
+                } label: {
+                    Text("Ofisiniz yok mu? **E-posta ile hesap açın, 7 gün ücretsiz deneyin**")
+                        .font(.brand(.footnote))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Brand.orange)
+                .padding(.top, 4)
+
                 LegalFooter()
                     .padding(.top, 6)
             }
@@ -100,6 +114,7 @@ struct SignInView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AppBackground())
+        .sheet(isPresented: $showSignUp) { SignUpView() }
     }
 
     private func fieldLabel(_ text: String) -> some View {

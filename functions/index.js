@@ -559,7 +559,7 @@ exports.createWebsitePlatformInvite = onRequest(
 
       const now = new Date().toISOString();
       const consentAt = kvkkConsentAt || now;
-      const accessUntil = addDaysAsDateString(14);
+      const accessUntil = addDaysAsDateString(TRIAL_DAYS);
 
       const inviteRef = db.collection("platformInvites").doc(email);
       const leadRef = db.collection("platformLeads").doc();
@@ -741,10 +741,22 @@ function isTrialExpired(office, now = new Date()) {
   return now.getTime() >= end;
 }
 
+// App Store aboneliği: bitiş gününden sonra 3 gün ek süre (yenileme
+// bildirimi gecikirse erişim hemen kesilmesin). Kurallarla aynı.
+const APPSTORE_GRACE_DAYS = 3;
+function isAppStoreExpired(office, now = new Date()) {
+  if (office.plan !== "APPSTORE") return false;
+  const until = typeof office.accessUntil === "string" ? office.accessUntil : "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
+  if (!m) return true;
+  const end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1 + APPSTORE_GRACE_DAYS);
+  return now.getTime() >= end;
+}
+
 function isOfficeActiveData(office) {
   const access = office.accessStatus;
   const sub = office.subscriptionStatus;
-  if (isTrialExpired(office)) return false;
+  if (isTrialExpired(office) || isAppStoreExpired(office)) return false;
   return (
     access == null ||
     access === "" ||
@@ -942,7 +954,7 @@ exports.acceptPasswordInvite = onCall(
 const PROJECT_REGION = { region: "europe-west1", maxInstances: 20 };
 
 // Firestore kurallarındaki hasOfficeAccess ile aynı kontrol.
-async function requireOfficeMember(request, officeId) {
+async function requireOfficeMember(request, officeId, { allowInactive = false } = {}) {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
   }
@@ -963,7 +975,7 @@ async function requireOfficeMember(request, officeId) {
     throw new HttpsError("permission-denied", "Bu ofise erişiminiz yok.");
   }
   const office = officeSnap.data() || {};
-  if (!isOfficeActiveData(office)) {
+  if (!allowInactive && !isOfficeActiveData(office)) {
     throw new HttpsError("failed-precondition", "Ofisin erişimi aktif değil.");
   }
   const member = memberSnap.data() || {};
@@ -974,6 +986,11 @@ async function requireOfficeMember(request, officeId) {
     "Bilinmeyen";
   const isAdmin = member.role === "ADMIN" || office.ownerUid === uid;
   return { uid, name, office, officeRef, isAdmin };
+}
+
+// Abonelik satın alma ve doğrulama, erişimi bitmiş ofiste de yapılabilmeli.
+function requireOfficeMemberEvenIfInactive(request, officeId) {
+  return requireOfficeMember(request, officeId, { allowInactive: true });
 }
 
 // Web: buildPublicShare ile aynı içerik (yalnızca güvenli/özet alanlar).
@@ -1575,6 +1592,58 @@ function officeSlug(name, fallback) {
   return slug || fallback;
 }
 
+// Yeni ofis: ofis belgesi, kurucu yönetici üyeliği, kullanıcı dizini ve
+// varsayılan hizmet türleri (davetle ya da uygulamadan deneme ile açılış).
+function writeNewOffice(tx, { uid, email, token, officeId, name, plan, accessStatus, maxMembers, accessUntil, customerType, nowIso, ownerDisplayName, ownerPhone, extra = {} }) {
+  const officeRef = db.collection("offices").doc(officeId);
+  const office = {
+    officeId,
+    name,
+    slug: officeSlug(name, officeId),
+    ownerUid: uid,
+    ownerEmail: email,
+    status: "ACTIVE",
+    plan,
+    subscriptionStatus: accessStatus,
+    accessStatus,
+    maxMembers,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    ...extra,
+  };
+  if (accessUntil) office.accessUntil = accessUntil;
+  if (customerType) office.customerType = customerType;
+  tx.set(officeRef, office);
+  tx.set(officeRef.collection("members").doc(uid), {
+    uid,
+    email,
+    displayName: cleanText(ownerDisplayName, 120) || cleanText(token.name, 120) || email.split("@")[0],
+    ...(token.picture ? { photoURL: cleanText(token.picture, 500) } : {}),
+    ...(ownerPhone ? { phone: cleanText(ownerPhone, 40) } : {}),
+    role: "ADMIN",
+    createdAt: nowIso,
+  });
+  tx.set(db.collection("userOfficeIndex").doc(uid), {
+    uid,
+    email,
+    primaryOfficeId: officeId,
+    officeIds: [officeId],
+    offices: { [officeId]: { officeId, role: "ADMIN", status: "ACTIVE" } },
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+  DEFAULT_SERVICES.forEach((service, order) => {
+    tx.set(officeRef.collection("serviceTypes").doc(), {
+      name: service.name,
+      order,
+      stages: service.stages.map((stageName) => ({
+        id: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+        name: stageName,
+      })),
+    });
+  });
+}
+
 exports.createOfficeFromInvite = onCall(
   { region: "europe-west1", maxInstances: 5 },
   async (request) => {
@@ -1606,51 +1675,18 @@ exports.createOfficeFromInvite = onCall(
       if (existingOffices.length > 0 || officeSnap.exists) return { error: "has-office" };
 
       const nowIso = new Date().toISOString();
-      const name = cleanText(invite.companyName, 160) || "Mimarlık Ofisi";
-      const office = {
+      writeNewOffice(tx, {
+        uid,
+        email,
+        token,
         officeId,
-        name,
-        slug: officeSlug(name, officeId),
-        ownerUid: uid,
-        ownerEmail: email,
-        status: "ACTIVE",
+        name: cleanText(invite.companyName, 160) || "Mimarlık Ofisi",
         plan: cleanText(invite.plan, 40) || "TRIAL",
-        subscriptionStatus: cleanText(invite.accessStatus, 40) || "ACTIVE",
         accessStatus: cleanText(invite.accessStatus, 40) || "ACTIVE",
         maxMembers: Number(invite.maxMembers) > 0 ? Number(invite.maxMembers) : 10,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      if (invite.accessUntil) office.accessUntil = cleanText(invite.accessUntil, 40);
-      if (invite.customerType) office.customerType = cleanText(invite.customerType, 40);
-
-      tx.set(officeRef, office);
-      tx.set(officeRef.collection("members").doc(uid), {
-        uid,
-        email,
-        displayName: cleanText(token.name, 120) || email.split("@")[0],
-        ...(token.picture ? { photoURL: cleanText(token.picture, 500) } : {}),
-        role: "ADMIN",
-        createdAt: nowIso,
-      });
-      tx.set(indexRef, {
-        uid,
-        email,
-        primaryOfficeId: officeId,
-        officeIds: [officeId],
-        offices: { [officeId]: { officeId, role: "ADMIN", status: "ACTIVE" } },
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-      DEFAULT_SERVICES.forEach((service, order) => {
-        tx.set(officeRef.collection("serviceTypes").doc(), {
-          name: service.name,
-          order,
-          stages: service.stages.map((stageName) => ({
-            id: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
-            name: stageName,
-          })),
-        });
+        accessUntil: invite.accessUntil ? cleanText(invite.accessUntil, 40) : null,
+        customerType: invite.customerType ? cleanText(invite.customerType, 40) : null,
+        nowIso,
       });
       tx.update(inviteRef, { status: "USED", usedAt: nowIso, usedByUid: uid, officeId, updatedAt: nowIso });
       return { officeId };
@@ -2571,5 +2607,306 @@ exports.resolveChatReport = onCall(
       resolvedAt: new Date().toISOString(),
     });
     return { ok: true };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Uygulamadan kayıt: 7 günlük deneme ofisi
+// ---------------------------------------------------------------------------
+// Doğrulanmış e-postalı (Apple, Google ya da doğrulanmış e-posta/şifre)
+// kullanıcı, henüz bir ofisi yoksa kendi ofisini açar. Aynı e-posta ile
+// ikinci deneme açılamaz (trialRegistry, e-postanın özeti ile tutulur).
+
+const TRIAL_DAYS = 7;
+const APPSTORE_MAX_MEMBERS = 10;
+
+function trialEndDate(nowMs = Date.now()) {
+  return new Date(nowMs + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+exports.createTrialOffice = onCall(
+  { region: "europe-west1", maxInstances: 5 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    const uid = request.auth.uid;
+    const token = request.auth.token || {};
+    const email = cleanEmail(token.email);
+    if (!email || token.email_verified !== true) {
+      throw new HttpsError("failed-precondition", "Önce e-posta adresinizi doğrulayın.");
+    }
+    const data = request.data || {};
+    const name = cleanText(data.officeName, 160);
+    if (!name || name.length < 2) throw new HttpsError("invalid-argument", "Ofis adını yazın.");
+    const displayName = cleanText(data.displayName, 120);
+    const phone = cleanText(data.phone, 40);
+
+    if (!(await consumeRateLimit(`trial-office:${uid}`, 5, 24 * 60 * 60))) {
+      throw new HttpsError("resource-exhausted", "Çok fazla deneme. Yarın yeniden deneyin.");
+    }
+
+    const emailKey = crypto.createHash("sha256").update(email).digest("hex");
+    const registryRef = db.collection("trialRegistry").doc(emailKey);
+    const indexRef = db.collection("userOfficeIndex").doc(uid);
+    const officeId = `office-${uid}`;
+    const officeRef = db.collection("offices").doc(officeId);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const [registrySnap, indexSnap, officeSnap] = await Promise.all([
+        tx.get(registryRef),
+        tx.get(indexRef),
+        tx.get(officeRef),
+      ]);
+      const existingOffices = indexSnap.exists ? indexSnap.get("officeIds") || [] : [];
+      if (existingOffices.length > 0 || officeSnap.exists) return { error: "has-office" };
+      if (registrySnap.exists) return { error: "trial-used" };
+      const nowIso = new Date().toISOString();
+      writeNewOffice(tx, {
+        uid,
+        email,
+        token,
+        officeId,
+        name,
+        plan: "TRIAL",
+        accessStatus: "ACTIVE",
+        maxMembers: APPSTORE_MAX_MEMBERS,
+        accessUntil: trialEndDate(),
+        customerType: "APP",
+        nowIso,
+        ownerDisplayName: displayName,
+        ownerPhone: phone,
+        extra: { appAccountToken: crypto.randomUUID(), signupSource: "APP" },
+      });
+      tx.set(registryRef, { createdAt: nowIso, officeId });
+      return { officeId };
+    });
+
+    if (outcome.error === "has-office") throw new HttpsError("already-exists", "Bu hesaba bağlı bir ofis zaten var.");
+    if (outcome.error === "trial-used") {
+      throw new HttpsError("failed-precondition", "Bu e-posta ile daha önce deneme açılmış. Devam etmek için abonelik gerekir; info@ruhsat360.com");
+    }
+    return { officeId: outcome.officeId, accessUntil: trialEndDate() };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// App Store aboneliği (StoreKit 2)
+// ---------------------------------------------------------------------------
+// Ofis yöneticisi uygulamada aboneliği satın alır; satın alma Apple'ın
+// imzasıyla (JWS) doğrulanır ve ofisin erişimi açılır. Yenileme, iptal ve
+// iadeler App Store Server Notifications V2 ile gelir (appStoreNotifications).
+// Bir Apple aboneliği (originalTransactionId) yalnızca bir ofise bağlanır.
+
+const APPSTORE_BUNDLE_ID = "com.ruhsat360.app";
+const APPSTORE_APP_ID = 6840727449;
+const APPSTORE_PRODUCTS = new Set(["com.ruhsat360.ofis.aylik", "com.ruhsat360.ofis.yillik"]);
+
+let appStoreVerifiers = null;
+function getAppStoreVerifiers() {
+  if (appStoreVerifiers) return appStoreVerifiers;
+  const { SignedDataVerifier, Environment } = require("@apple/app-store-server-library");
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const certDir = path.join(__dirname, "certs");
+  const roots = fs.existsSync(certDir)
+    ? fs.readdirSync(certDir).filter((f) => f.endsWith(".cer")).map((f) => fs.readFileSync(path.join(certDir, f)))
+    : [];
+  if (roots.length === 0) {
+    throw new HttpsError("failed-precondition", "App Store kök sertifikası sunucuda yok (functions/certs).");
+  }
+  appStoreVerifiers = [
+    new SignedDataVerifier(roots, true, Environment.PRODUCTION, APPSTORE_BUNDLE_ID, APPSTORE_APP_ID),
+    new SignedDataVerifier(roots, true, Environment.SANDBOX, APPSTORE_BUNDLE_ID),
+  ];
+  return appStoreVerifiers;
+}
+
+// Yalnızca emülatör testlerinde (functions/.env.local) imzasız yük kabul edilir.
+function appStoreTestBypass() {
+  return process.env.FUNCTIONS_EMULATOR === "true" && process.env.APPSTORE_TEST_BYPASS === "1";
+}
+
+function decodeTestJws(jws) {
+  const part = String(jws || "").split(".")[1] || "";
+  return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+}
+
+async function verifyAppStore(kind, signed) {
+  if (appStoreTestBypass()) return decodeTestJws(signed);
+  let lastError;
+  for (const verifier of getAppStoreVerifiers()) {
+    try {
+      if (kind === "transaction") return await verifier.verifyAndDecodeTransaction(signed);
+      if (kind === "notification") return await verifier.verifyAndDecodeNotification(signed);
+      if (kind === "renewal") return await verifier.verifyAndDecodeRenewalInfo(signed);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  console.warn("App Store imzası doğrulanamadı", kind, lastError && (lastError.status || lastError.message));
+  throw new HttpsError("permission-denied", "Satın alma doğrulanamadı.");
+}
+
+function isoDate(ms) {
+  return new Date(Number(ms)).toISOString();
+}
+
+// Doğrulanmış işlemi ofise uygular. Erişim bitişi abonelik bitiş günüdür;
+// yenileme gecikmeleri için 3 günlük ek süre isAppStoreExpired'da tanınır.
+async function applyAppStoreTransaction(officeRef, transaction, { source, renewalInfo } = {}) {
+  const productId = String(transaction.productId || "");
+  if (!APPSTORE_PRODUCTS.has(productId)) {
+    throw new HttpsError("invalid-argument", "Bilinmeyen ürün.");
+  }
+  const originalTransactionId = String(transaction.originalTransactionId || "");
+  if (!originalTransactionId) throw new HttpsError("invalid-argument", "İşlem bilgisi eksik.");
+  const expiresMs = Number(transaction.expiresDate || 0);
+  const revoked = !!transaction.revocationDate;
+  const active = !revoked && expiresMs > Date.now();
+  const linkRef = db.collection("appStoreSubscriptions").doc(originalTransactionId);
+  const nowIso = new Date().toISOString();
+
+  await db.runTransaction(async (tx) => {
+    const [linkSnap, officeSnap] = await Promise.all([tx.get(linkRef), tx.get(officeRef)]);
+    if (!officeSnap.exists) throw new HttpsError("not-found", "Ofis bulunamadı.");
+    if (linkSnap.exists && linkSnap.get("officeId") !== officeRef.id) {
+      throw new HttpsError("already-exists", "Bu App Store aboneliği başka bir ofise bağlı.");
+    }
+    const office = officeSnap.data() || {};
+    const current = office.appStore || {};
+    // Eski bir işlem, daha yeni bitiş tarihli kaydın üzerine yazılmaz.
+    if (
+      current.originalTransactionId === originalTransactionId &&
+      Number(current.expiresMs || 0) > expiresMs &&
+      !revoked
+    ) {
+      return;
+    }
+    const status = active ? "ACTIVE" : revoked ? "REVOKED" : "EXPIRED";
+    tx.set(linkRef, { officeId: officeRef.id, updatedAt: nowIso, ...(linkSnap.exists ? {} : { createdAt: nowIso }) }, { merge: true });
+    tx.update(officeRef, {
+      plan: "APPSTORE",
+      accessStatus: status,
+      subscriptionStatus: status,
+      accessUntil: expiresMs ? isoDate(expiresMs).slice(0, 10) : FieldValue.delete(),
+      maxMembers: Math.max(Number(office.maxMembers) || 0, APPSTORE_MAX_MEMBERS),
+      appStore: {
+        productId,
+        originalTransactionId,
+        transactionId: String(transaction.transactionId || ""),
+        environment: String(transaction.environment || ""),
+        expiresMs,
+        expiresAt: expiresMs ? isoDate(expiresMs) : null,
+        revoked,
+        autoRenew: renewalInfo ? renewalInfo.autoRenewStatus === 1 : current.autoRenew ?? null,
+        updatedAt: nowIso,
+        source: source || "app",
+      },
+      updatedAt: nowIso,
+    });
+  });
+  return { active, expiresAt: expiresMs ? isoDate(expiresMs) : null };
+}
+
+// Yönetici: satın alma için ofise özgü hesap belirteci (StoreKit appAccountToken).
+exports.appStoreAccountToken = onCall(
+  { region: "europe-west1", maxInstances: 5 },
+  async (request) => {
+    const data = request.data || {};
+    const officeId = cleanText(data.officeId, 200);
+    // Erişimi bitmiş ofis de abonelik alabilmeli: üyelik ayrı kontrol edilir.
+    const member = await requireOfficeMemberEvenIfInactive(request, officeId);
+    if (!member.isAdmin) throw new HttpsError("permission-denied", "Aboneliği ofis yöneticisi alır.");
+    const officeRef = member.officeRef;
+    const token = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(officeRef);
+      const existing = snap.get("appAccountToken");
+      if (typeof existing === "string" && existing.length === 36) return existing;
+      const created = crypto.randomUUID();
+      tx.update(officeRef, { appAccountToken: created });
+      return created;
+    });
+    return { appAccountToken: token };
+  }
+);
+
+exports.verifyAppStorePurchase = onCall(
+  { region: "europe-west1", maxInstances: 10 },
+  async (request) => {
+    const data = request.data || {};
+    const officeId = cleanText(data.officeId, 200);
+    const member = await requireOfficeMemberEvenIfInactive(request, officeId);
+    if (!member.isAdmin) throw new HttpsError("permission-denied", "Aboneliği ofis yöneticisi alır.");
+    const signed = typeof data.signedTransaction === "string" ? data.signedTransaction : "";
+    if (!signed || signed.length > 20000) throw new HttpsError("invalid-argument", "İşlem bilgisi eksik.");
+
+    const transaction = await verifyAppStore("transaction", signed);
+    if (!appStoreTestBypass() && transaction.bundleId !== APPSTORE_BUNDLE_ID) {
+      throw new HttpsError("permission-denied", "Satın alma bu uygulamaya ait değil.");
+    }
+    const officeSnap = await member.officeRef.get();
+    const officeToken = officeSnap.get("appAccountToken");
+    const txToken = transaction.appAccountToken ? String(transaction.appAccountToken).toLowerCase() : "";
+    if (txToken && officeToken && txToken !== String(officeToken).toLowerCase()) {
+      throw new HttpsError("permission-denied", "Bu satın alma başka bir ofise ait.");
+    }
+    const result = await applyAppStoreTransaction(member.officeRef, transaction, { source: "app" });
+    return { ok: true, ...result };
+  }
+);
+
+// App Store Server Notifications V2 (App Store Connect'te bu adres girilir).
+exports.appStoreNotifications = onRequest(
+  { region: "europe-west1", maxInstances: 5 },
+  async (req, res) => {
+    if (req.method !== "POST") {
+      res.status(405).send("POST");
+      return;
+    }
+    const signedPayload = req.body && typeof req.body.signedPayload === "string" ? req.body.signedPayload : "";
+    if (!signedPayload) {
+      res.status(400).send("signedPayload");
+      return;
+    }
+    let notification;
+    try {
+      notification = await verifyAppStore("notification", signedPayload);
+    } catch (err) {
+      res.status(401).send("verify");
+      return;
+    }
+    const type = String(notification.notificationType || "");
+    const payload = notification.data || {};
+    if (!payload.signedTransactionInfo) {
+      // TEST bildirimi ya da işlemsiz tür: alındı say.
+      console.log("App Store bildirimi (işlemsiz)", type);
+      res.status(200).send("ok");
+      return;
+    }
+    try {
+      const transaction = await verifyAppStore("transaction", payload.signedTransactionInfo);
+      const renewalInfo = payload.signedRenewalInfo ? await verifyAppStore("renewal", payload.signedRenewalInfo) : null;
+      const originalId = String(transaction.originalTransactionId || "");
+      let officeId = null;
+      const linkSnap = originalId ? await db.collection("appStoreSubscriptions").doc(originalId).get() : null;
+      if (linkSnap && linkSnap.exists) officeId = linkSnap.get("officeId");
+      if (!officeId && transaction.appAccountToken) {
+        const found = await db.collection("offices")
+          .where("appAccountToken", "==", String(transaction.appAccountToken).toLowerCase())
+          .limit(1).get();
+        if (!found.empty) officeId = found.docs[0].id;
+      }
+      if (!officeId) {
+        console.warn("App Store bildirimi: ofis bulunamadı", type, originalId);
+        res.status(200).send("ok");
+        return;
+      }
+      await applyAppStoreTransaction(db.collection("offices").doc(officeId), transaction, { source: `notification:${type}`, renewalInfo });
+      console.log("App Store bildirimi işlendi", type, notification.subtype || "", officeId);
+      res.status(200).send("ok");
+    } catch (err) {
+      console.error("App Store bildirimi işlenemedi", type, err);
+      // 5xx: Apple yeniden dener.
+      res.status(500).send("error");
+    }
   }
 );

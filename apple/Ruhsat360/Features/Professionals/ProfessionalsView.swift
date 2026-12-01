@@ -84,7 +84,7 @@ struct ProfessionalsView: View {
     }
 
     private var splitView: some View {
-        NavigationSplitView {
+        MasterDetailLayout(masterMin: 280, masterIdeal: 320, masterMax: 420) {
             List(selection: $selection) {
                 ForEach(filtered) { pro in
                     ProfessionalRow(professional: pro, projectCount: projectCount(pro.id))
@@ -113,9 +113,6 @@ struct ProfessionalsView: View {
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }
             }
-            #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 280, ideal: 320)
-            #endif
         } detail: {
             NavigationStack {
                 if let id = selection, let pro = store.professionals.first(where: { $0.id == id }) {
