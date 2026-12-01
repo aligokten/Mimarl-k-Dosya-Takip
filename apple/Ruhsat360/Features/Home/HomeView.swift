@@ -9,6 +9,9 @@ struct HomeView: View {
     @State private var showNotifications = false
     @SceneStorage("home.tab") private var tab = "home"
 
+    /// iPhone sekme çubuğundaki sekmeler (5).
+    private static let phoneTabs: Set<String> = ["home", "projects", "contacts", "chat", "search"]
+
     var body: some View {
         TabView(selection: $tab) {
             Tab("Ana Sayfa", systemImage: "house", value: "home") {
@@ -23,30 +26,28 @@ struct HomeView: View {
             Tab("Sohbet", systemImage: "bubble.left.and.bubble.right", value: "chat") {
                 ChatView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
             }
-            // iPhone'da sekme çubuğu 5 sekmeyle sınırlı: Ekip ana sayfadaki Araçlar kartında.
-            Tab(session.isAdmin ? "Ekip" : "İzinlerim", systemImage: "person.3", value: "team") {
-                TeamView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
-            }
-            .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
-            // iPhone'da 5'ten fazla sekme "Diğer"e düşer; araçlar orada ana
-            // sayfadaki karttan açılır. iPad ve Mac'te kenar çubuğunda bölüm.
-            TabSection("Araçlar") {
-                Tab("Uzmanlar", systemImage: "person.badge.shield.checkmark", value: "professionals") {
-                    ProfessionalsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+            // iPhone'da sekme çubuğu 5 sekmeyle sınırlı. Fazlası "Diğer" sekmesine
+            // düşüp seçimi karıştırdığı için (Ara'ya basınca Sohbet açılması)
+            // Ekip ve Araçlar iPhone'da hiç sekme olarak eklenmez; ana sayfadaki
+            // Araçlar kartından açılır. iPad ve Mac'te kenar çubuğunda durur.
+            if !DashboardView.isPhone {
+                Tab(session.isAdmin ? "Ekip" : "İzinlerim", systemImage: "person.3", value: "team") {
+                    TeamView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
                 }
-                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
-                Tab("Şablonlar", systemImage: "doc.text", value: "templates") {
-                    TemplatesView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                TabSection("Araçlar") {
+                    Tab("Uzmanlar", systemImage: "person.badge.shield.checkmark", value: "professionals") {
+                        ProfessionalsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                    }
+                    Tab("Şablonlar", systemImage: "doc.text", value: "templates") {
+                        TemplatesView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                    }
+                    Tab("Mevzuat", systemImage: "books.vertical", value: "mevzuat") {
+                        MevzuatView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                    }
+                    Tab("Hesaplayıcılar", systemImage: "function", value: "tools") {
+                        CalculatorsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                    }
                 }
-                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
-                Tab("Mevzuat", systemImage: "books.vertical", value: "mevzuat") {
-                    MevzuatView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
-                }
-                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
-                Tab("Hesaplayıcılar", systemImage: "function", value: "tools") {
-                    CalculatorsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
-                }
-                .defaultVisibility(DashboardView.isPhone ? .hidden : .automatic, for: .tabBar)
             }
             Tab(value: "search", role: .search) {
                 SearchView()
@@ -61,6 +62,7 @@ struct HomeView: View {
         .environment(session.officeData)
         // Sohbet bildirimine dokununca Sohbet sekmesi açılır.
         .onAppear {
+            if DashboardView.isPhone && !Self.phoneTabs.contains(tab) { tab = "home" }
             if PushManager.shared.consumePendingChat() { tab = "chat" }
         }
         .onReceive(NotificationCenter.default.publisher(for: PushManager.openChat)) { _ in
