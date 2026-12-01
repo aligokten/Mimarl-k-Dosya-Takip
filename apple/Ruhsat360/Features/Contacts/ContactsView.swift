@@ -26,7 +26,7 @@ struct ContactsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        MasterDetailLayout(masterMin: 280, masterIdeal: 320, masterMax: 420) {
             List(selection: $selection) {
                 ForEach(filtered) { contact in
                     ContactRow(contact: contact, projectCount: store.projects(for: contact.id).count)
@@ -69,9 +69,6 @@ struct ContactsView: View {
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }
             }
-            #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 280, ideal: 320)
-            #endif
         } detail: {
             NavigationStack {
                 if let id = selection, let contact = store.contacts[id] {

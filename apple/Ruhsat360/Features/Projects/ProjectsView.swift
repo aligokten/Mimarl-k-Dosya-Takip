@@ -55,8 +55,8 @@ struct ProjectsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
+        MasterDetailLayout(masterMin: 320, masterIdeal: 380, masterMax: 460) {
+            List(selection: ListSelection.binding($selection)) {
                 FilterBar(selection: $filter, counts: counts)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -117,9 +117,6 @@ struct ProjectsView: View {
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }
             }
-            #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 320, ideal: 380)
-            #endif
             .sheet(isPresented: $showNewProject) {
                 ProjectFormView(project: nil) { newId in
                     filter = .ongoing
@@ -150,6 +147,7 @@ struct ProjectsView: View {
             isSelected: selection == project.id
         )
         .tag(project.id)
+        .selectsOnMac { selection = project.id }
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
