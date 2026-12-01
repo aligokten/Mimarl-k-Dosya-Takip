@@ -436,3 +436,29 @@ test("sohbet engelleme listesi yalnızca sahibine açık", async () => {
   await assertFails(setDoc(doc(emp, "offices/o1/chatPrefs/emp2"), { blockedUids: [] }));
   await assertFails(setDoc(doc(emp, "offices/o1/chatPrefs/emp"), { blockedUids: ["emp2"], role: "ADMIN" }));
 });
+
+// ---------- App Store aboneliği ----------
+
+test("App Store aboneliği: bitişten 3 gün sonrasına kadar erişim sürer, sonra kapanır", async () => {
+  const today = new Date();
+  const day = (offset) => new Date(today.getTime() + offset * 86400000).toISOString().slice(0, 10);
+  const set = (accessUntil) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1"), { plan: "APPSTORE", accessStatus: "ACTIVE", subscriptionStatus: "ACTIVE", accessUntil }, { merge: true });
+  });
+  const emp = as("emp", "emp@x.com");
+  await set(day(20));
+  await assertSucceeds(getDoc(doc(emp, "offices/o1/projects/p1")));
+  await set(day(-2)); // ek süre içinde
+  await assertSucceeds(getDoc(doc(emp, "offices/o1/projects/p1")));
+  await set(day(-6)); // ek süre bitti
+  await assertFails(getDoc(doc(emp, "offices/o1/projects/p1")));
+});
+
+test("AÇIK: ofis yöneticisi abonelik alanlarını kendisi değiştiremez", async () => {
+  const owner = as("owner", "owner@x.com");
+  await assertFails(updateDoc(doc(owner, "offices/o1"), { appStore: { expiresMs: 9e15 } }));
+  await assertFails(updateDoc(doc(owner, "offices/o1"), { appAccountToken: "x" }));
+  await assertFails(updateDoc(doc(owner, "offices/o1"), { plan: "APPSTORE" }));
+  await assertFails(getDoc(doc(owner, "appStoreSubscriptions/123")));
+  await assertFails(getDoc(doc(owner, "trialRegistry/abc")));
+});

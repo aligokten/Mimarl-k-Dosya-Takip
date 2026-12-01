@@ -177,6 +177,70 @@ final class SessionStore {
         await loadOffice(for: result.user)
     }
 
+    // MARK: - Kayıt (yeni ofis, 7 gün deneme)
+
+    /// E-posta ile yeni hesap; doğrulama e-postası gönderilir. Ofis, e-posta
+    /// doğrulandıktan sonra createTrialOffice ile açılır.
+    func signUp(email rawEmail: String, password: String) async throws {
+        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !email.isEmpty, !password.isEmpty else { throw SignInError("E-posta ve şifre gerekli.") }
+        do {
+            let result = try await Auth.auth().createUser(withEmail: email, password: password)
+            try? await result.user.sendEmailVerification()
+        } catch {
+            switch (error as NSError).code {
+            case AuthErrorCode.emailAlreadyInUse.rawValue:
+                throw SignInError("Bu e-posta ile hesap var. Giriş Yap'ı kullanın.")
+            case AuthErrorCode.weakPassword.rawValue:
+                throw SignInError("Şifre en az 6 karakter olmalı.")
+            case AuthErrorCode.invalidEmail.rawValue:
+                throw SignInError("Geçersiz e-posta adresi.")
+            default:
+                throw SignInError("Hesap oluşturulamadı: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Apple/Google hesapları doğrulanmış sayılır; e-posta/şifrede bağlantıya tıklanmalı.
+    var emailVerified: Bool {
+        guard let user = Auth.auth().currentUser else { return false }
+        return user.isEmailVerified || user.providerData.contains { $0.providerID != "password" }
+    }
+
+    func resendVerificationEmail() async throws {
+        guard let user = Auth.auth().currentUser else { return }
+        try await user.sendEmailVerification()
+    }
+
+    /// Doğrulama bağlantısına tıklandıysa kullanıcıyı ve kimlik belirtecini yeniler.
+    func refreshEmailVerification() async -> Bool {
+        guard let user = Auth.auth().currentUser else { return false }
+        try? await user.reload()
+        if Auth.auth().currentUser?.isEmailVerified == true {
+            _ = try? await Auth.auth().currentUser?.getIDTokenResult(forcingRefresh: true)
+            return true
+        }
+        return emailVerified
+    }
+
+    func createTrialOffice(officeName: String, displayName: String, phone: String) async throws {
+        _ = try? await Auth.auth().currentUser?.getIDTokenResult(forcingRefresh: true)
+        do {
+            _ = try await Functions.functions(region: functionsRegion).httpsCallable("createTrialOffice").call([
+                "officeName": officeName,
+                "displayName": displayName,
+                "phone": phone,
+            ])
+        } catch {
+            let nsError = error as NSError
+            if nsError.domain == FunctionsErrorDomain {
+                throw SignInError(nsError.localizedDescription)
+            }
+            throw SignInError("Ofis oluşturulamadı, tekrar deneyin.")
+        }
+        await reload()
+    }
+
     /// Ofis yöneticisi girişi (Google).
     func signInWithGoogle() async throws {
         guard let presenter = Self.presentationAnchor() else {

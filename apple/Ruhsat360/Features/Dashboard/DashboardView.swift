@@ -27,6 +27,8 @@ struct DashboardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
+                    TrialBanner()
+                    OnboardingCard()
                     if let term { TermCard(term: term) }
                     StatGrid(columns: isWide ? 4 : 2)
                     if isWide {

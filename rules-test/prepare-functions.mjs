@@ -11,3 +11,7 @@ const secretFile = new URL(".secret.local", functionsDir);
 if (!existsSync(secretFile)) {
   writeFileSync(secretFile, "MAIL_BRIDGE_URL=http://127.0.0.1:9/\nMAIL_BRIDGE_SECRET=test\n");
 }
+
+// Yalnızca emülatör: App Store imzası olmadan test yükü kabul edilir
+// (index.js appStoreTestBypass; üretimde FUNCTIONS_EMULATOR hiç "true" olmaz).
+writeFileSync(new URL(".env.local", functionsDir), "APPSTORE_TEST_BYPASS=1\n");

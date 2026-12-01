@@ -93,6 +93,7 @@ function getOfficeAccessProblem(office: unknown): string | null {
     accessStatus?: string;
     subscriptionStatus?: string;
     accessUntil?: string;
+    plan?: string;
   };
 
   const status = String(
@@ -111,8 +112,14 @@ function getOfficeAccessProblem(office: unknown): string | null {
     return "Abonelik ödemeniz gecikmiş görünüyor.";
   }
 
+  if (status === "EXPIRED" || status === "REVOKED") {
+    return "App Store aboneliğiniz sona ermiş.";
+  }
+
   if (data.accessUntil) {
     const end = new Date(`${data.accessUntil}T23:59:59`);
+    // App Store aboneliğinde yenileme gecikmesine 3 gün ek süre (kurallarla aynı).
+    if (data.plan === "APPSTORE") end.setDate(end.getDate() + 3);
     const now = new Date();
 
     if (!Number.isNaN(end.getTime()) && end < now) {
@@ -146,8 +153,10 @@ function SubscriptionBlocked({
         </h1>
 
         <p className="mt-3 text-sm leading-6 text-slate-300">
-          {reason} Verileriniz korunmaktadır. Erişimi yeniden açmak için
-          Ruhsat360 destek ekibiyle iletişime geçebilirsiniz.
+          {reason} Verileriniz korunmaktadır. Ofis yöneticisi aboneliği
+          iPhone, iPad ya da Mac'teki Ruhsat360 uygulamasından (Hesap › Abonelik)
+          başlatabilir veya yenileyebilir. Sorularınız için Ruhsat360 destek
+          ekibiyle iletişime geçebilirsiniz.
         </p>
 
         <div className="mt-6 rounded-2xl border border-orange-500/20 bg-orange-500/10 p-4 text-sm text-orange-100">

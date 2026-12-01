@@ -130,6 +130,7 @@ struct AccountView: View {
                         Text("Apple hesabınızı bağlarsanız uygulamaya Apple ile de giriş yapabilirsiniz.")
                     }
                 }
+                SubscriptionSection()
                 Section("Yasal ve destek") {
                     Link(destination: LegalLinks.privacy) { Label("Gizlilik Politikası", systemImage: "hand.raised") }
                     Link(destination: LegalLinks.kvkk) { Label("KVKK Aydınlatma Metni", systemImage: "doc.text") }

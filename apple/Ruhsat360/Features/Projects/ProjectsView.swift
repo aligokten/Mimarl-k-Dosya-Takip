@@ -10,6 +10,8 @@ struct ProjectsView: View {
     @State private var filter: StatusFilter = .ongoing
     @State private var selection: String?
     @State private var showNewProject = false
+    /// web: Klasör görünümü — projeler arsa sahibine göre gruplanır.
+    @AppStorage("projects.groupByOwner") private var groupByOwner = false
 
     enum StatusFilter: String, CaseIterable, Identifiable {
         case ongoing, completed, stopped, all
@@ -66,17 +68,19 @@ struct ProjectsView: View {
                         .foregroundStyle(Brand.red)
                         .listRowBackground(Color.clear)
                 }
-                ForEach(filtered) { project in
-                    ProjectRow(
-                        project: project,
-                        clientName: store.contact(id: project.clientId)?.name,
-                        progress: store.progress(of: project),
-                        isSelected: selection == project.id
-                    )
-                    .tag(project.id)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                if groupByOwner {
+                    ForEach(ownerGroups, id: \.id) { group in
+                        Section {
+                            ForEach(group.projects) { project in row(project) }
+                        } header: {
+                            Label("\(group.name) · \(group.projects.count)", systemImage: "folder.fill")
+                                .font(.brand(.subheadline, weight: .semibold))
+                                .foregroundStyle(Brand.ink)
+                                .textCase(nil)
+                        }
+                    }
+                } else {
+                    ForEach(filtered) { project in row(project) }
                 }
             }
             .listStyle(.plain)
@@ -100,6 +104,14 @@ struct ProjectsView: View {
             .searchable(text: $search, prompt: "Proje, müşteri, ada/parsel")
             .toolbar {
                 ToolbarItemGroup {
+                    Menu {
+                        Picker("Görünüm", selection: $groupByOwner) {
+                            Label("Liste", systemImage: "list.bullet").tag(false)
+                            Label("Arsa sahibine göre", systemImage: "folder").tag(true)
+                        }
+                    } label: {
+                        Label("Görünüm", systemImage: groupByOwner ? "folder" : "list.bullet")
+                    }
                     Button("Yeni Proje", systemImage: "plus") { showNewProject = true }
                     NotificationsButton(action: onShowNotifications)
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
@@ -127,6 +139,38 @@ struct ProjectsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(AppBackground())
             }
+        }
+    }
+
+    private func row(_ project: Project) -> some View {
+        ProjectRow(
+            project: project,
+            clientName: store.contact(id: project.clientId)?.name,
+            progress: store.progress(of: project),
+            isSelected: selection == project.id
+        )
+        .tag(project.id)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+    }
+
+    private struct OwnerGroup { let id: String; let name: String; let projects: [Project] }
+
+    /// Arsa sahibine göre gruplar (web: Klasör görünümü); sahibi olmayanlar en sonda.
+    private var ownerGroups: [OwnerGroup] {
+        let grouped = Dictionary(grouping: filtered) { $0.landOwnerId ?? "" }
+        let groups = grouped.map { key, list in
+            OwnerGroup(
+                id: key.isEmpty ? "_yok" : key,
+                name: key.isEmpty ? "Arsa sahibi belirtilmemiş" : (store.contact(id: key)?.name ?? "Bilinmeyen kişi"),
+                projects: list
+            )
+        }
+        return groups.sorted { a, b in
+            if a.id == "_yok" { return false }
+            if b.id == "_yok" { return true }
+            return a.name.localizedCompare(b.name) == .orderedAscending
         }
     }
 

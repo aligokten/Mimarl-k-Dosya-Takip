@@ -10,9 +10,15 @@ struct Office: Equatable {
     let ownerUid: String?
     let accessUntil: String?
     let maxMembers: Int
+    /// App Store aboneliği (sunucu yazar): ürün ve yenileme bilgisi.
+    let appStoreProductId: String?
+    let appStoreAutoRenew: Bool?
 
     init(id: String, data: [String: Any]) {
         self.id = id
+        let appStore = data["appStore"] as? [String: Any]
+        appStoreProductId = appStore?["productId"] as? String
+        appStoreAutoRenew = appStore?["autoRenew"] as? Bool
         ownerUid = data["ownerUid"] as? String
         accessUntil = data["accessUntil"] as? String
         maxMembers = (data["maxMembers"] as? NSNumber)?.intValue ?? 10
@@ -24,7 +30,7 @@ struct Office: Equatable {
 
     /// Firestore kurallarındaki isOfficeActive() ile aynı mantık.
     var isActive: Bool {
-        if isTrialExpired { return false }
+        if isTrialExpired || isAppStoreExpired { return false }
         let access = accessStatus ?? ""
         return access.isEmpty
             || access == "ACTIVE" || access == "TRIAL"
@@ -33,6 +39,36 @@ struct Office: Equatable {
 }
 
 extension Office {
+    var isTrial: Bool { plan == "TRIAL" }
+    var isAppStore: Bool { plan == "APPSTORE" }
+
+    /// accessUntil gününün sonu (UTC).
+    var accessEndDate: Date? {
+        guard let until = accessUntil else { return nil }
+        let parts = until.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var components = DateComponents()
+        components.year = parts[0]
+        components.month = parts[1]
+        components.day = parts[2] + 1
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar.date(from: components)
+    }
+
+    /// Erişimin bitmesine kalan tam gün (bugün dahil değil).
+    var daysLeft: Int? {
+        guard let end = accessEndDate else { return nil }
+        return max(0, Int(ceil(end.timeIntervalSinceNow / 86400)) - 1)
+    }
+
+    /// App Store aboneliği: bitişten sonra 3 gün ek süre (kurallarla aynı).
+    var isAppStoreExpired: Bool {
+        guard isAppStore else { return false }
+        guard let end = accessEndDate else { return true }
+        return Date() >= end.addingTimeInterval(3 * 86400)
+    }
+
     /// Deneme paketinin süresi doldu mu? (Kurallardaki trialExpired ile aynı:
     /// accessUntil gününün bitiminden sonra, UTC.)
     var isTrialExpired: Bool {

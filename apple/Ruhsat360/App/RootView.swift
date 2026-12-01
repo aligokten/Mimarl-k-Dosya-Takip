@@ -17,21 +17,19 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .noOffice(let email):
-                StatusView(
-                    title: "Ofis kaydı bulunamadı",
-                    message: "\(email) hesabı henüz bir Ruhsat360 ofisine bağlı değil. "
-                        + "Ofisinize davet edildiyseniz ilk girişinizi panel.ruhsat360.com üzerinden yapın; "
-                        + "ardından uygulamayı kullanabilirsiniz.",
-                    showsDelete: true
-                )
+                CreateOfficeView(email: email)
             case .inactive(let officeName):
-                // App Store kuralları gereği burada satın almaya yönlendiren
-                // buton veya bağlantı bulunmaz.
-                StatusView(
-                    title: "Ofis erişimi aktif değil",
-                    message: "\(officeName) ofisinin Ruhsat360 erişimi şu an aktif değil. "
-                        + "Ayrıntılar için ofis yöneticinizle görüşün."
-                )
+                if session.isAdmin {
+                    // Deneme bitti ya da abonelik sona erdi: yönetici abone olur.
+                    // Satın alma App Store üzerinden; başka ödeme yolu gösterilmez.
+                    InactiveAdminView(officeName: officeName)
+                } else {
+                    StatusView(
+                        title: "Ofis erişimi aktif değil",
+                        message: "\(officeName) ofisinin Ruhsat360 erişimi şu an aktif değil. "
+                            + "Devam etmek için ofis yöneticinizin aboneliği yenilemesi gerekiyor."
+                    )
+                }
             case .failed(let message):
                 StatusView(title: "Bağlantı sorunu", message: message, showsRetry: true)
             case .ready:
@@ -43,6 +41,16 @@ struct RootView: View {
             }
         }
         .animation(.default, value: session.phase)
+        // Yönetici ofise girdiğinde cihazdaki geçerli abonelik sunucuyla eşitlenir.
+        .task(id: session.phase) {
+            SubscriptionStore.shared.start(session: session)
+            switch session.phase {
+            case .ready, .inactive:
+                await SubscriptionStore.shared.syncCurrentEntitlements()
+            default:
+                break
+            }
+        }
     }
 }
 
@@ -88,5 +96,36 @@ struct StatusView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppBackground())
+    }
+}
+
+/// Erişimi kapanmış ofisin yöneticisi: abonelik ekranı, çıkış ve hesap silme.
+struct InactiveAdminView: View {
+    @Environment(SessionStore.self) private var session
+    let officeName: String
+    @State private var showDelete = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(session.office?.isTrial == true
+                 ? "\(officeName) ofisinin 7 günlük denemesi bitti."
+                 : "\(officeName) ofisinin aboneliği sona erdi.")
+                .font(.brand(.footnote, weight: .semibold))
+                .foregroundStyle(Brand.ink)
+                .frame(maxWidth: .infinity)
+                .padding(10)
+                .background(.thinMaterial)
+            SubscribeView(showsClose: false)
+            HStack {
+                Button("Çıkış Yap") { session.signOut() }
+                Spacer()
+                Button("Hesabı sil", role: .destructive) { showDelete = true }
+            }
+            .font(.brand(.footnote, weight: .medium))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+        }
+        .background(AppBackground())
+        .sheet(isPresented: $showDelete) { DeleteAccountView() }
     }
 }
