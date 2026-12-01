@@ -559,7 +559,7 @@ exports.createWebsitePlatformInvite = onRequest(
 
       const now = new Date().toISOString();
       const consentAt = kvkkConsentAt || now;
-      const accessUntil = addDaysAsDateString(14);
+      const accessUntil = addDaysAsDateString(TRIAL_DAYS);
 
       const inviteRef = db.collection("platformInvites").doc(email);
       const leadRef = db.collection("platformLeads").doc();
