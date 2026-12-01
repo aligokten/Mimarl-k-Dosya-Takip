@@ -917,7 +917,7 @@ exports.acceptPasswordInvite = onCall(
       case "not-found":
         throw new HttpsError(
           "not-found",
-          "Bu e-posta ofise davet edilmemiş. Lütfen yöneticinizle görüşün."
+          "Bu e-posta ofise davet edilmemiş. Yeni ofis açmak için giriş ekranındaki \"E-posta ile hesap açın\" bağlantısını kullanın; bir ofise katılıyorsanız yöneticinizden davet isteyin."
         );
       case "no-office":
         throw new HttpsError("failed-precondition", "Davet ofis bilgisi eksik.");
