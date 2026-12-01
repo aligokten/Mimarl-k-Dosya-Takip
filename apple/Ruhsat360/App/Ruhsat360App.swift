@@ -26,6 +26,7 @@ struct Ruhsat360App: App {
         WindowGroup {
             RootView()
                 .environment(session)
+                .dismissesKeyboardOnTapOutside()
                 .tint(Brand.orange)
                 .font(.brand(.body))
                 .preferredColorScheme((AppearancePreference(rawValue: appearance) ?? .dark).colorScheme)

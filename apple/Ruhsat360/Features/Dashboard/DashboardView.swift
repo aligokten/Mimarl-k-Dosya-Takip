@@ -492,6 +492,7 @@ private struct TodoCard: View {
     @State private var editing: TodoItem?
     @State private var editText = ""
     @State private var errorMessage: String?
+    @FocusState private var inputFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -499,6 +500,8 @@ private struct TodoCard: View {
             HStack {
                 TextField("Yeni iş ekle", text: $text)
                     .textFieldStyle(.brand)
+                    .focused($inputFocused)
+                    .submitLabel(.done)
                     .onSubmit(add)
                 Button(action: add) {
                     Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(Brand.orange)
@@ -555,7 +558,10 @@ private struct TodoCard: View {
 
     private func add() {
         let value = text
-        guard let uid = session.member?.uid else { return }
+        // Ekledikten sonra klavye kapanır (boş metinle Bitti'ye basılsa da).
+        inputFocused = false
+        guard !value.trimmingCharacters(in: .whitespaces).isEmpty,
+              let uid = session.member?.uid else { return }
         text = ""
         perform { try await store.addTodo(value, uid: uid) }
     }
