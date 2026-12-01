@@ -103,6 +103,10 @@ struct DeleteAccountView: View {
                         .foregroundStyle(Brand.amber)
                         .padding(.top, 4)
                 }
+                Text("Hesabınızı silmek App Store aboneliğinizi iptal etmez. Abone olduysanız aboneliği Ayarlar › Apple Hesabı › Abonelikler bölümünden ayrıca iptal edin.")
+                    .font(.brand(.footnote))
+                    .foregroundStyle(Brand.muted)
+                    .padding(.top, 4)
             }
             .font(.brand(.subheadline))
             .padding(.vertical, 4)
