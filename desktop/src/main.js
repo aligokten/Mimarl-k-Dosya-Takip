@@ -23,6 +23,31 @@ const USER_AGENT =
 // http origin kabul etmediği için Drive bağlantısı "Hata 400:
 // origin_mismatch" ile reddedilir. Aşağıdaki üç nokta (gezinme, yeni pencere
 // ve ağ katmanı) panelin http'e düşmesini engeller.
+// Uygulama içinde (açılır pencere ya da sayfa olarak) açılmasına izin verilen
+// adresler: panel, Firebase'in oturum açma ara sayfası, Apple ve Google girişi,
+// Google Drive. Bunların dışındaki bağlantılar varsayılan tarayıcıda açılır.
+// Not: Önceki sürüm "google.com" içeren her adrese izin veriyordu; Google ile
+// giriş yalnızca ara sayfanın adresinde "providerId=google.com" geçtiği için
+// çalışıyor, Apple ile giriş ise tarayıcıya gidip "pencere engellendi" diyordu.
+const ICERIDE_ACILAN_HOSTLAR = new Set([
+  PANEL_HOST,
+  "artful-guru-474421-f9.firebaseapp.com",
+  "appleid.apple.com",
+  "accounts.google.com",
+  "oauth2.googleapis.com",
+  "www.googleapis.com",
+]);
+
+function iceridenAcilir(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    return ICERIDE_ACILAN_HOSTLAR.has(u.hostname) || u.hostname.endsWith(".google.com");
+  } catch (e) {
+    return false;
+  }
+}
+
 function httpsZorla(url) {
   try {
     const u = new URL(url);
@@ -69,14 +94,7 @@ function createMainWindow() {
       return { action: "deny" };
     }
     const hedef = httpsZorla(url);
-    if (
-      hedef.startsWith("https://accounts.google.com/") ||
-      hedef.startsWith("https://oauth2.googleapis.com/") ||
-      hedef.startsWith("https://www.googleapis.com/") ||
-      hedef.startsWith("https://drive.google.com/") ||
-      hedef.startsWith(`https://${PANEL_HOST}/`) ||
-      hedef.includes("google.com")
-    ) {
+    if (iceridenAcilir(hedef)) {
       return { action: "allow" };
     }
 
@@ -93,11 +111,7 @@ function createMainWindow() {
       return;
     }
 
-    if (
-      url.startsWith(`https://${PANEL_HOST}/`) ||
-      url.startsWith("https://accounts.google.com/") ||
-      url.includes("google.com")
-    ) {
+    if (iceridenAcilir(url)) {
       return;
     }
 
