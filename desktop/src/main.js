@@ -63,6 +63,11 @@ function createMainWindow() {
   mainWindow.loadURL(PANEL_URL);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    // Panelin önceden açtığı boş sekme (about:blank) dışarıya gönderilmez;
+    // aksi halde Windows "about bağlantısını açacak uygulama" uyarısı gösterir.
+    if (!url || url.startsWith("about:")) {
+      return { action: "deny" };
+    }
     const hedef = httpsZorla(url);
     if (
       hedef.startsWith("https://accounts.google.com/") ||
@@ -75,7 +80,7 @@ function createMainWindow() {
       return { action: "allow" };
     }
 
-    shell.openExternal(hedef);
+    if (/^(https?:|mailto:|tel:)/i.test(hedef)) shell.openExternal(hedef);
     return { action: "deny" };
   });
 
@@ -97,7 +102,7 @@ function createMainWindow() {
     }
 
     event.preventDefault();
-    shell.openExternal(url);
+    if (/^(https?:|mailto:|tel:)/i.test(url)) shell.openExternal(url);
   });
 
   mainWindow.on("closed", () => {
