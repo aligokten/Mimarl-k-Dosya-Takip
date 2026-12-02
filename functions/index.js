@@ -2764,6 +2764,11 @@ async function applyAppStoreTransaction(officeRef, transaction, { source, renewa
   const active = !revoked && expiresMs > Date.now();
   const linkRef = db.collection("appStoreSubscriptions").doc(originalTransactionId);
   const nowIso = new Date().toISOString();
+  // TestFlight / Xcode (Sandbox) satın almaları gerçek ücret almaz. Yalnızca deneme
+  // ofislerine ya da zaten sandbox aboneliğiyle açılmış ofislere uygulanır; böylece
+  // test amaçlı bir satın alma mevcut (ör. LEGACY) bir ofisin paketini değiştirmez.
+  const sandbox = String(transaction.environment || "") !== "Production";
+  let skipped = false;
 
   await db.runTransaction(async (tx) => {
     const [linkSnap, officeSnap] = await Promise.all([tx.get(linkRef), tx.get(officeRef)]);
@@ -2773,6 +2778,17 @@ async function applyAppStoreTransaction(officeRef, transaction, { source, renewa
     }
     const office = officeSnap.data() || {};
     const current = office.appStore || {};
+    if (sandbox) {
+      const plan = String(office.plan || "");
+      const sandboxOk =
+        plan === "TRIAL" ||
+        office.customerType === "DEMO" ||
+        (plan === "APPSTORE" && String(current.environment || "") !== "Production");
+      if (!sandboxOk) {
+        skipped = true;
+        return;
+      }
+    }
     // Eski bir işlem, daha yeni bitiş tarihli kaydın üzerine yazılmaz.
     if (
       current.originalTransactionId === originalTransactionId &&
@@ -2804,6 +2820,10 @@ async function applyAppStoreTransaction(officeRef, transaction, { source, renewa
       updatedAt: nowIso,
     });
   });
+  if (skipped) {
+    console.warn("Sandbox satın alması uygulanmadı (ofis deneme değil)", officeRef.id, originalTransactionId);
+    return { active: false, skipped: true, expiresAt: null };
+  }
   return { active, expiresAt: expiresMs ? isoDate(expiresMs) : null };
 }
 
