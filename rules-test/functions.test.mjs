@@ -9,7 +9,7 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword } from "firebase/auth";
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from "firebase/functions";
 import { getStorage, connectStorageEmulator, ref, uploadBytes } from "firebase/storage";
-import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs } from "firebase/firestore";
 
 const PROJECT_ID = "demo-ruhsat360";
 let env;
@@ -1018,6 +1018,34 @@ test("verifyAppStorePurchase: yönetici satın alır, ofis App Store paketiyle a
     other.call("verifyAppStorePurchase", { officeId: second.data.officeId, signedTransaction: fakeJws({ ...tx, appAccountToken: otherOffice.appAccountToken }) }),
     "already-exists"
   );
+});
+
+test("verifyAppStorePurchase: sandbox satın alması deneme olmayan ofisin paketini değiştirmez", async () => {
+  const me = await verifiedCaller("legacy@z.com");
+  const { data } = await me.call("createTrialOffice", { officeName: "Eski Ofis" });
+  const officeId = data.officeId;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), `offices/${officeId}`), { plan: "LEGACY", accessStatus: "ACTIVE", accessUntil: deleteField() });
+  });
+  const office = await adminGet(`offices/${officeId}`);
+  const tx = {
+    productId: "com.ruhsat360.ofis.aylik",
+    originalTransactionId: "3000",
+    transactionId: "3001",
+    expiresDate: Date.now() + 30 * 86400000,
+    appAccountToken: office.appAccountToken,
+    environment: "Sandbox",
+  };
+  const res = await me.call("verifyAppStorePurchase", { officeId, signedTransaction: fakeJws(tx) });
+  assert.equal(res.data.skipped, true);
+  const after = await adminGet(`offices/${officeId}`);
+  assert.equal(after.plan, "LEGACY");
+  assert.equal(after.appStore, undefined);
+  assert.equal(await adminGet("appStoreSubscriptions/3000"), null);
+
+  // Gerçek (Production) satın alma uygulanır.
+  await me.call("verifyAppStorePurchase", { officeId, signedTransaction: fakeJws({ ...tx, environment: "Production" }) });
+  assert.equal((await adminGet(`offices/${officeId}`)).plan, "APPSTORE");
 });
 
 test("verifyAppStorePurchase: çalışan satın alma bildiremez", async () => {
