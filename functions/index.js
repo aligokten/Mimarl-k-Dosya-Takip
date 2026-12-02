@@ -207,6 +207,11 @@ function trDate(s) {
   return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : String(s || "");
 }
 
+// App Check: callable fonksiyonlar yalnızca doğrulanmış uygulamadan (App Attest /
+// DeviceCheck / reCAPTCHA Enterprise) gelen çağrıları kabul eder. Emülatörde
+// testler App Check belirteci göndermediği için kapalıdır.
+const ENFORCE_APP_CHECK = process.env.FUNCTIONS_EMULATOR !== "true";
+
 function reminderEmailHtml(officeName, lines) {
   const items = lines
     .map(
@@ -789,7 +794,7 @@ function sameSecret(a, b) {
 }
 
 exports.acceptPasswordInvite = onCall(
-  { region: "europe-west1", maxInstances: 10 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 10 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
@@ -951,7 +956,7 @@ exports.acceptPasswordInvite = onCall(
 // etkileri sunucuda tek yerden üretir: proje güncellemesi, proje ve ofis
 // hareket kaydı, atanmış üyelere bildirim ve (açıksa) müşteri takip kopyası.
 
-const PROJECT_REGION = { region: "europe-west1", maxInstances: 20 };
+const PROJECT_REGION = { region: "europe-west1", maxInstances: 20, enforceAppCheck: ENFORCE_APP_CHECK };
 
 // Firestore kurallarındaki hasOfficeAccess ile aynı kontrol.
 async function requireOfficeMember(request, officeId, { allowInactive = false } = {}) {
@@ -1439,7 +1444,7 @@ async function deleteOfficeCompletely(officeId) {
 }
 
 exports.deleteMyAccount = onCall(
-  { region: "europe-west1", maxInstances: 5, timeoutSeconds: 300 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5, timeoutSeconds: 300 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
@@ -1645,7 +1650,7 @@ function writeNewOffice(tx, { uid, email, token, officeId, name, plan, accessSta
 }
 
 exports.createOfficeFromInvite = onCall(
-  { region: "europe-west1", maxInstances: 5 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
@@ -1724,7 +1729,7 @@ function demoPassword() {
 }
 
 exports.prepareAppReviewDemo = onCall(
-  { region: "europe-west1", maxInstances: 1, timeoutSeconds: 120 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 1, timeoutSeconds: 120 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
     const adminSnap = await db.collection("platformAdmins").doc(request.auth.uid).get();
@@ -2243,7 +2248,7 @@ function tempPasswordValue() {
 }
 
 exports.createEmployeeInvite = onCall(
-  { region: "europe-west1", maxInstances: 5 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5 },
   async (request) => {
     const data = request.data || {};
     const officeId = cleanText(data.officeId, 200);
@@ -2378,7 +2383,7 @@ exports.pushOnChatMessage = onDocumentCreated(
 );
 
 exports.reportChatMessage = onCall(
-  { region: "europe-west1", maxInstances: 5 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5 },
   async (request) => {
     const data = request.data || {};
     const officeId = cleanText(data.officeId, 200);
@@ -2532,7 +2537,7 @@ function officeRetentionEnd(office) {
 }
 
 exports.deleteExpiredOffice = onCall(
-  { region: "europe-west1", maxInstances: 2, timeoutSeconds: 540 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 2, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
     const adminSnap = await db.collection("platformAdmins").doc(request.auth.uid).get();
@@ -2559,7 +2564,7 @@ exports.deleteExpiredOffice = onCall(
 );
 
 exports.resolveChatReport = onCall(
-  { region: "europe-west1", maxInstances: 5 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
     const data = request.data || {};
@@ -2625,7 +2630,7 @@ function trialEndDate(nowMs = Date.now()) {
 }
 
 exports.createTrialOffice = onCall(
-  { region: "europe-west1", maxInstances: 5 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
     const uid = request.auth.uid;
@@ -2809,7 +2814,7 @@ async function applyAppStoreTransaction(officeRef, transaction, { source, renewa
 
 // Yönetici: satın alma için ofise özgü hesap belirteci (StoreKit appAccountToken).
 exports.appStoreAccountToken = onCall(
-  { region: "europe-west1", maxInstances: 5 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 5 },
   async (request) => {
     const data = request.data || {};
     const officeId = cleanText(data.officeId, 200);
@@ -2830,7 +2835,7 @@ exports.appStoreAccountToken = onCall(
 );
 
 exports.verifyAppStorePurchase = onCall(
-  { region: "europe-west1", maxInstances: 10 },
+  { region: "europe-west1", enforceAppCheck: ENFORCE_APP_CHECK, maxInstances: 10 },
   async (request) => {
     const data = request.data || {};
     const officeId = cleanText(data.officeId, 200);
