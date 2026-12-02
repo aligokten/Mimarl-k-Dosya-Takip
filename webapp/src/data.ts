@@ -2164,9 +2164,32 @@ export async function loadPublicShare(token: string): Promise<PublicShare | null
   return snap.exists() ? (snap.data() as PublicShare) : null;
 }
 
+// Masaüstü uygulaması (Electron) paneli ?source=desktop ile açar. Çıkış/yeniden
+// yüklemede adres değişse de pencere boyunca hatırlansın diye sessionStorage'a yazılır.
+const DESKTOP_KEY = "r360.desktop";
+function detectDesktopApp(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).get("source") === "desktop") {
+      sessionStorage.setItem(DESKTOP_KEY, "1");
+      return true;
+    }
+    return sessionStorage.getItem(DESKTOP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+const IS_DESKTOP_APP = typeof window !== "undefined" && detectDesktopApp();
+
 // Ofis ortak alanındaki (Firebase Storage) evrakı yeni sekmede açar.
 // Bağlantı her açılışta alınır; Storage kuralları ofis üyeliğini denetler.
 export async function openStorageDocument(storagePath: string): Promise<void> {
+  if (IS_DESKTOP_APP) {
+    // Masaüstünde boş sekme açılamaz (Windows "about" bağlantısını açacak uygulama
+    // arar); bağlantı alınınca açılır, uygulama onu varsayılan tarayıcıya gönderir.
+    const url = await getDownloadURL(storageRef(storage(), storagePath));
+    window.open(url, "_blank");
+    return;
+  }
   // Açılır pencere engelleyicisine takılmamak için sekme hemen açılır.
   const tab = window.open("", "_blank");
   try {
