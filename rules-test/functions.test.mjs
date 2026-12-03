@@ -835,6 +835,29 @@ test("projectAction: takip bağlantısı açılır, kopya yazılır, kapatılın
   assert.equal(await adminGet(`publicShares/${token}`), null);
 });
 
+test("takip kopyası: projedeki değişiklik sunucuda kopyaya yansır (D4)", async () => {
+  const token = "0123456789abcdef0123456789abcdef";
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/projects/p1"), { shareEnabled: true, shareToken: token, name: "Yeni Ad" }, { merge: true });
+  });
+  let share = null;
+  for (let i = 0; i < 40 && !(share && share.projectName === "Yeni Ad"); i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    share = await adminGet(`publicShares/${token}`);
+  }
+  assert.equal(share && share.projectName, "Yeni Ad");
+  assert.equal(share.officeId, "o1");
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/projects/p1"), { shareEnabled: false }, { merge: true });
+  });
+  for (let i = 0; i < 40 && share; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    share = await adminGet(`publicShares/${token}`);
+  }
+  assert.equal(share, null);
+});
+
 // ---------------------------------------------------------------------------
 // createEmployeeInvite (Faz 4)
 // ---------------------------------------------------------------------------

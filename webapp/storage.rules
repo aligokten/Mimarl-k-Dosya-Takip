@@ -65,9 +65,17 @@ service firebase.storage {
          ]);
     }
 
+    // SVG görsel sayılmaz: tarayıcıda betik çalıştırabilir.
     function isPdfOrImage() {
       return request.resource.contentType == 'application/pdf' ||
-        request.resource.contentType.matches('image/.*');
+        (request.resource.contentType.matches('image/.*') && !isActiveContent());
+    }
+
+    // Tarayıcının sayfa olarak çalıştırdığı türler (HTML, SVG, XML, betik):
+    // hiçbir ofis yoluna yüklenemez.
+    function isActiveContent() {
+      return request.resource.contentType.lower().matches('.*(html|svg|xml|javascript|ecmascript).*') &&
+        !request.resource.contentType.lower().matches('application/vnd\\.openxmlformats-officedocument\\..*');
     }
 
     // Proje evrakları: offices/{officeId}/projects/{projectId}/documents/{dosya}
@@ -98,7 +106,7 @@ service firebase.storage {
       allow create: if resource == null && hasOfficeAccess(officeId) &&
         request.auth.uid == memberUid &&
         request.resource.size < 25 * 1024 * 1024 &&
-        (request.resource.contentType == 'application/pdf' || request.resource.contentType.matches('image/.*'));
+        isPdfOrImage();
       allow update, delete: if false;
     }
 
@@ -111,6 +119,7 @@ service firebase.storage {
       allow read: if hasOfficeAccess(officeId);
       allow create: if resource == null && hasOfficeAccess(officeId) &&
         request.resource.size < 25 * 1024 * 1024 &&
+        !isActiveContent() &&
         request.resource.metadata.get('uid', request.auth.uid) == request.auth.uid;
       allow delete: if isOfficeAdmin(officeId) ||
         (

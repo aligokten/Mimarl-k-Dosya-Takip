@@ -1,6 +1,6 @@
 {
   "name": "ruhsat360-desktop",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Ruhsat360 masaüstü uygulaması (Windows ve macOS)",
   "private": true,
   "main": "src/main.js",
@@ -11,8 +11,8 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "electron": "^34.3.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.ruhsat360.desktop",
