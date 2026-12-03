@@ -443,16 +443,32 @@ private struct ServiceChartCard: View {
             if rows.isEmpty {
                 Text("Henüz hizmet eklenmemiş.").font(.brand(.callout)).foregroundStyle(Brand.muted)
             } else {
-                Chart(rows, id: \.0) { row in
-                    BarMark(x: .value("Adet", row.1), y: .value("Hizmet", row.0))
-                        .foregroundStyle(Brand.orange.gradient)
-                        .cornerRadius(6)
-                        .annotation(position: .trailing) {
-                            Text("\(row.1)").font(.brand(.caption, weight: .semibold)).foregroundStyle(Brand.ink)
+                // Hizmet adı çubuğun üstünde: uzun adlar çubukla çakışmaz.
+                let maxCount = rows.map(\.1).max() ?? 1
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(rows, id: \.0) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(row.0)
+                                    .font(.brand(.caption))
+                                    .foregroundStyle(Brand.ink)
+                                    .lineLimit(2)
+                                Spacer(minLength: 8)
+                                Text("\(row.1)")
+                                    .font(.brand(.caption, weight: .semibold))
+                                    .foregroundStyle(Brand.ink)
+                                    .monospacedDigit()
+                            }
+                            GeometryReader { proxy in
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Brand.orange.gradient)
+                                    .frame(width: max(8, proxy.size.width * CGFloat(row.1) / CGFloat(maxCount)))
+                            }
+                            .frame(height: 12)
                         }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
-                .chartXAxis(.hidden)
-                .frame(height: CGFloat(max(rows.count, 1)) * 34)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
