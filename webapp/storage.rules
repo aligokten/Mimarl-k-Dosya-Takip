@@ -49,11 +49,13 @@ service firebase.storage {
         firestore.get(/databases/(default)/documents/offices/$(officeId)/members/$(request.auth.uid)).data.get('role', '') == 'ADMIN';
     }
 
-    // Proje evrakı: PDF veya görsel, en fazla 25 MB.
+    // Proje evrakı: PDF, görsel veya CAD çizimi (DWG/DXF), en fazla 25 MB.
+    // functions/index.js içindeki isAllowedDocumentType ile aynı tutulmalı.
     function isAllowedDocument() {
       return request.resource.size < 25 * 1024 * 1024 &&
         (request.resource.contentType == 'application/pdf' ||
-         request.resource.contentType.matches('image/.*'));
+         request.resource.contentType.matches('image/.*') ||
+         request.resource.contentType in ['application/acad', 'application/dxf']);
     }
 
     // Proje evrakları: offices/{officeId}/projects/{projectId}/documents/{dosya}

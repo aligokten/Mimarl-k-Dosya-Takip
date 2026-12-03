@@ -82,6 +82,20 @@ targets:
         LSApplicationCategoryType: public.app-category.business
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Proje evraklarını taramak için kamera kullanılır.
+        # Evrak eklerken DWG/DXF seçilebilsin (CAD programı yüklü olmasa da).
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.autodesk.dwg
+            UTTypeDescription: AutoCAD Çizimi
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dwg]
+              public.mime-type: [application/acad, image/vnd.dwg]
+          - UTTypeIdentifier: com.autodesk.dxf
+            UTTypeDescription: DXF Çizimi
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dxf]
+              public.mime-type: [application/dxf, image/vnd.dxf]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true

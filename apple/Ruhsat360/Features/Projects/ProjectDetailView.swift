@@ -3,6 +3,9 @@ import UniformTypeIdentifiers
 #if canImport(QuickLook)
 import QuickLook
 #endif
+#if os(macOS)
+import AppKit
+#endif
 
 struct ProjectDetailView: View {
     @Environment(OfficeStore.self) private var store
@@ -158,7 +161,7 @@ struct ProjectDetailView: View {
             .ignoresSafeArea()
         }
         #endif
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.pdf, .image]) { result in
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: DocumentFileTypes.allowed) { result in
             switch result {
             case .success(let url):
                 importFile(at: url)
@@ -210,16 +213,14 @@ struct ProjectDetailView: View {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let data = try Data(contentsOf: url)
-            let type = UTType(filenameExtension: url.pathExtension) ?? .data
-            let isPDF = type.conforms(to: .pdf)
-            guard isPDF || type.conforms(to: .image) else {
-                errorMessage = "Yalnızca PDF ve görsel dosyalar eklenebilir."
+            guard let kind = DocumentFileTypes.kind(of: url) else {
+                errorMessage = "Yalnızca PDF, görsel, DWG ve DXF dosyaları eklenebilir."
                 return
             }
             prepareUpload(PendingUpload(
                 data: data,
-                fileExtension: url.pathExtension.isEmpty ? (isPDF ? "pdf" : "jpg") : url.pathExtension,
-                contentType: type.preferredMIMEType ?? (isPDF ? "application/pdf" : "image/jpeg"),
+                fileExtension: kind.fileExtension,
+                contentType: kind.contentType,
                 suggestedName: url.deletingPathExtension().lastPathComponent
             ))
         } catch {
@@ -242,6 +243,13 @@ struct ProjectDetailView: View {
                 try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
                 let file = local.appendingPathComponent(ext.isEmpty ? safe : "\(safe).\(ext)")
                 try data.write(to: file)
+                #if os(macOS)
+                // Quick Look DWG/DXF çizimini gösteremez; Mac'te varsayılan
+                // CAD programıyla (AutoCAD, DWG FastView vb.) açılır.
+                if DocumentFileTypes.isCAD(extension: ext), NSWorkspace.shared.open(file) {
+                    return
+                }
+                #endif
                 previewURL = file
             } catch {
                 errorMessage = "Evrak açılamadı: \(error.localizedDescription)"
@@ -593,7 +601,7 @@ struct ProjectDetailView: View {
         Section {
             ForEach(project.documents) { document in
                 HStack {
-                    Image(systemName: document.isPDF ? "doc.richtext" : document.isImage ? "photo" : "doc")
+                    Image(systemName: document.isPDF ? "doc.richtext" : document.isCAD ? "pencil.and.ruler" : document.isImage ? "photo" : "doc")
                         .foregroundStyle(Brand.muted)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(document.name)

@@ -246,7 +246,16 @@ struct ProjectDocument: Identifiable {
     }
 
     var isImage: Bool {
-        contentType?.hasPrefix("image/") == true
+        contentType?.hasPrefix("image/") == true && !isCAD
+    }
+
+    /// DWG/DXF çizimi.
+    var isCAD: Bool {
+        if let contentType, ["application/acad", "application/dxf", "image/vnd.dwg", "image/vnd.dxf"].contains(contentType) {
+            return true
+        }
+        let ext = ((storagePath ?? name) as NSString).pathExtension
+        return DocumentFileTypes.isCAD(extension: ext)
     }
 
     var kindLabel: String {

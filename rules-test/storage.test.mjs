@@ -64,6 +64,16 @@ test("ofis üyesi görsel yükleyebilir", async () => {
   await assertSucceeds(storageAs("emp").ref(docPath("o1", "tarama.jpg")).put(PDF, { contentType: "image/jpeg" }));
 });
 
+test("ofis üyesi DWG ve DXF çizim yükleyebilir", async () => {
+  const storage = storageAs("emp");
+  await assertSucceeds(storage.ref(docPath("o1", "vaziyet.dwg")).put(PDF, { contentType: "application/acad" }));
+  await assertSucceeds(storage.ref(docPath("o1", "aplikasyon.dxf")).put(PDF, { contentType: "application/dxf" }));
+});
+
+test("AÇIK: izin verilmeyen evrak türü yüklenemez", async () => {
+  await assertFails(storageAs("emp").ref(docPath("o1", "x.html")).put(PDF, { contentType: "text/html" }));
+});
+
 test("ofis üyesi evrakı silebilir", async () => {
   await seedFile(docPath("o1"));
   await assertSucceeds(storageAs("emp").ref(docPath("o1")).delete());
