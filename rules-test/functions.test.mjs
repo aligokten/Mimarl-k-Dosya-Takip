@@ -361,6 +361,16 @@ test("evrak: aynı dosya ikinci kez kaydedilmez", async () => {
   assert.equal((await adminGet("offices/o1/projects/p1")).documents.length, 1);
 });
 
+test("evrak: DWG çizim projeye kaydedilir", async () => {
+  const me = await staffCaller();
+  const path = "offices/o1/projects/p1/documents/vaziyet-plani.dwg";
+  await me.upload(path, "application/acad");
+  const res = await me.addDocument({ storagePath: path, name: "Vaziyet planı", contentType: "application/acad" });
+  assert.ok(res.data.documentId);
+  const saved = (await adminGet("offices/o1/projects/p1")).documents[0];
+  assert.equal(saved.contentType, "application/acad");
+});
+
 test("evrak: izin verilmeyen tür ve boyut reddedilir", async () => {
   const me = await staffCaller();
   const path = "offices/o1/projects/p1/documents/x.html";

@@ -1232,6 +1232,12 @@ exports.addProjectNote = onCall(PROJECT_REGION, async (request) => {
 // bildirim). Kayıtta kalıcı indirme bağlantısı tutulmaz: dosya her açılışta
 // Storage kurallarıyla yeniden yetkilendirilir (storagePath üzerinden).
 const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+// Proje evrakı türleri: PDF, görsel ve CAD çizimleri (DWG/DXF).
+// storage.rules içindeki isAllowedDocument ile aynı tutulmalı.
+const CAD_DOCUMENT_TYPES = ["application/acad", "image/vnd.dwg", "application/dxf", "image/vnd.dxf"];
+function isAllowedDocumentType(contentType) {
+  return contentType === "application/pdf" || contentType.startsWith("image/") || CAD_DOCUMENT_TYPES.includes(contentType);
+}
 
 exports.addProjectDocument = onCall(PROJECT_REGION, async (request) => {
   const data = request.data || {};
@@ -1251,8 +1257,8 @@ exports.addProjectDocument = onCall(PROJECT_REGION, async (request) => {
   if (!storagePath.startsWith(prefix) || !fileName || fileName.includes("/") || storagePath.includes("..")) {
     throw new HttpsError("invalid-argument", "Geçersiz dosya yolu.");
   }
-  if (!(contentType === "application/pdf" || contentType.startsWith("image/"))) {
-    throw new HttpsError("invalid-argument", "Yalnızca PDF ve görsel evrak eklenebilir.");
+  if (!isAllowedDocumentType(contentType)) {
+    throw new HttpsError("invalid-argument", "Yalnızca PDF, görsel, DWG ve DXF evrak eklenebilir.");
   }
   if (size <= 0 || size >= MAX_DOCUMENT_BYTES) {
     throw new HttpsError("invalid-argument", "Evrak boyutu 25 MB'tan küçük olmalı.");
