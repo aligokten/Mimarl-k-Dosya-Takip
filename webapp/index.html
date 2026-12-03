@@ -2,6 +2,14 @@
 <html lang="tr">
   <head>
     <meta charset="UTF-8" />
+    <!-- Güvenlik: eklenti nesneleri, <base> ile adres ele geçirme ve dış
+         adrese form gönderimi kapalı; http istekleri https'e yükseltilir.
+         script-src kısıtlanmadı: Word içe aktarma (mammoth) ve belge tarayıcı
+         (OpenCV) çalışma anında kod üretiyor, Google girişi dış betik yüklüyor. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
       // "Masaüstü Web Sitesi İste" açıkken tarayıcı viewport etiketini yok
