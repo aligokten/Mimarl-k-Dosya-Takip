@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { createLeaveRequest } from "../data";
-import { uploadSharedPdf, useDrive } from "../drive";
+import { createLeaveRequest, uploadLeaveReport } from "../data";
 import { inputCls, primaryBtnCls, secondaryBtnCls, smallLabelCls } from "../ui";
 import type { LeaveKind } from "../types";
 import DocScanner from "./DocScanner";
 
 // Personelin yeni izin talebi (yıllık izin veya sağlık raporu) oluşturduğu
 // açılır pencere. Sağlık raporu seçilirse, Evraklar'daki gibi kamera/galeri
-// ile tarayıp Drive'a yükleyebilir.
+// ile tarayıp yükleyebilir. Rapor ofisin Storage alanına yüklenir; yalnızca
+// talep eden ve ofis yöneticisi açabilir (sağlık verisi).
 export default function LeaveRequestModal({
   memberName,
   onClose,
@@ -16,7 +16,6 @@ export default function LeaveRequestModal({
   memberName: string;
   onClose: () => void;
 }) {
-  const drive = useDrive();
   const [kind, setKind] = useState<LeaveKind>("YILLIK");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -43,16 +42,9 @@ export default function LeaveRequestModal({
 
     setBusy(true);
     try {
-      let reportFileUrl: string | undefined;
-      let reportPreviewUrl: string | undefined;
-
+      let reportStoragePath: string | undefined;
       if (kind === "RAPOR" && reportFile) {
-        const uploaded = await uploadSharedPdf(
-          reportFile,
-          `Sağlık Raporları - ${memberName}`
-        );
-        reportFileUrl = uploaded.webViewLink;
-        reportPreviewUrl = uploaded.previewUrl;
+        reportStoragePath = await uploadLeaveReport(reportFile);
       }
 
       await createLeaveRequest({
@@ -63,8 +55,7 @@ export default function LeaveRequestModal({
         reportDiagnosis: kind === "RAPOR" ? reportDiagnosis.trim() || undefined : undefined,
         reportHospital: kind === "RAPOR" ? reportHospital.trim() || undefined : undefined,
         reportDoctor: kind === "RAPOR" ? reportDoctor.trim() || undefined : undefined,
-        reportFileUrl,
-        reportPreviewUrl,
+        reportStoragePath,
       });
       onClose();
     } catch (err) {
@@ -190,8 +181,7 @@ export default function LeaveRequestModal({
 
               <div>
                 <label className={smallLabelCls}>Rapor Belgesi</label>
-                {drive.connected ? (
-                  <>
+                <>
                     <input
                       type="file"
                       accept="application/pdf,image/*"
@@ -220,13 +210,10 @@ export default function LeaveRequestModal({
                         </span>
                       )}
                     </div>
-                  </>
-                ) : (
-                  <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
-                    Rapor belgesini yüklemek için Ayarlar &gt; Google
-                    Drive&apos;dan bağlanın.
-                  </p>
-                )}
+                    <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                      Raporu yalnızca siz ve ofis yöneticisi görebilir.
+                    </p>
+                </>
               </div>
             </div>
           )}

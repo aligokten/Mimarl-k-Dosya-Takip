@@ -5,6 +5,7 @@ import {
   addStage,
   deleteServiceType,
   deleteStage,
+  secureLegacyDriveFiles,
   sendPlatformMessage,
   updateOfficeConfig,
   updateOfficeOnboarding,
@@ -94,6 +95,55 @@ export default function Settings() {
   );
 }
 
+// Eski sürümlerde Drive'a herkese açık bağlantıyla yüklenen evrak,
+// vekaletname ve sağlık raporlarını ofisin korumalı alanına taşır.
+function SecureDriveFiles() {
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+
+  return (
+    <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+        Eski Drive dosyalarını güvene alın
+      </p>
+      <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+        Önceki sürümde yüklediğiniz evrak, vekaletname ve sağlık raporları
+        &quot;bağlantıya sahip herkes&quot; izniyle paylaşılıyordu. Bu işlem
+        sizin yüklediğiniz dosyaları ofisin korumalı alanına taşır ve
+        Drive&apos;daki herkese açık bağlantıyı kapatır. Dosyayı yükleyen her
+        kullanıcının bu işlemi kendi hesabıyla bir kez yapması gerekir.
+      </p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setResult(null);
+          try {
+            const r = await secureLegacyDriveFiles((done, total) =>
+              setProgress(total ? `${done} / ${total}` : null)
+            );
+            const parts = [`${r.moved} dosya taşındı`];
+            if (r.notMine) parts.push(`${r.notMine} dosya başka kullanıcının Drive'ında`);
+            if (r.failed) parts.push(`${r.failed} dosya taşınamadı`);
+            setResult(parts.join(", ") + ".");
+          } catch (err) {
+            setResult(err instanceof Error ? err.message : "İşlem tamamlanamadı.");
+          } finally {
+            setBusy(false);
+            setProgress(null);
+          }
+        }}
+        className={`${primaryBtnCls} mt-3 disabled:opacity-60`}
+      >
+        {busy ? `Taşınıyor${progress ? ` (${progress})` : "..."}` : "Dosyalarımı güvene al"}
+      </button>
+      {result && <p className="mt-2 text-xs text-amber-900 dark:text-amber-200">{result}</p>}
+    </div>
+  );
+}
+
 function DriveSection() {
   const app = useApp();
   const isAdmin = app.me?.role === "ADMIN";
@@ -110,7 +160,8 @@ function DriveSection() {
         Google Drive (Dosya Depolama)
       </h2>
       <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-        Evrak dosyaları uygulama içinden doğrudan Drive&apos;a yüklenir. Client
+        Şablon Word dosyaları ve mevzuat PDF&apos;leri Drive&apos;a yüklenir; evrak,
+        vekaletname ve sağlık raporu ofisin korumalı alanında tutulur. Client
         ID yönetici tarafından tanımlanır; her kullanıcı &quot;Bağlan&quot; ile
         kendi Google hesabını yetkilendirir.
       </p>
@@ -220,6 +271,7 @@ function DriveSection() {
           </span>
         )}
       </div>
+      {drive.connected && <SecureDriveFiles />}
       {drive.error && (
         <p className="mt-3 text-sm text-red-600 dark:text-red-400">
           {drive.error}

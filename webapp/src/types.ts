@@ -29,7 +29,8 @@ export interface Contact {
   // otomatik hatırlatma için kullanılır.
   poaExpiryDate?: string;
   notaryName?: string;
-  poaUrl?: string;
+  poaUrl?: string; // elle girilen bağlantı ya da eski Drive bağlantısı
+  poaStoragePath?: string; // ofis Storage'ındaki taranmış vekaletname
   notes?: string;
   createdAt: string;
 }

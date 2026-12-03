@@ -8,7 +8,7 @@ import {
   assertFails,
 } from "@firebase/rules-unit-testing";
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, deleteField,
 } from "firebase/firestore";
 
 let env;
@@ -64,7 +64,9 @@ test("çalışan proje okur ve yazar", async () => {
 test("çalışan proje aktivitesi ekler ve okur", async () => {
   const db = as("emp", "emp@x.com");
   await assertSucceeds(getDoc(doc(db, "offices/o1/projects/p1/activities/a1")));
-  await assertSucceeds(setDoc(doc(db, "offices/o1/projects/p1/activities/a2"), { text: "Not eklendi" }));
+  await assertSucceeds(setDoc(doc(db, "offices/o1/projects/p1/activities/a2"), {
+    projectId: "p1", type: "NOT_EKLENDI", text: "Not eklendi", byUid: "emp", byName: "Emp", at: "2026-12-03",
+  }));
 });
 
 test("çalışan kendi bildirimini okur ve okundu işaretler", async () => {
@@ -366,7 +368,7 @@ test("proje ve kişi silme yalnızca yöneticide; çalışan ekler ve düzenler"
   await assertSucceeds(updateDoc(doc(emp, "offices/o1/contacts/c1"), { phone: "1" }));
   await assertFails(deleteDoc(doc(emp, "offices/o1/projects/p1")));
   await assertFails(deleteDoc(doc(emp, "offices/o1/contacts/c1")));
-  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p1/activities/a9"), { text: "x" }));
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p1/activities/a9"), { text: "x", byUid: "emp" }));
   const owner = as("owner", "owner@x.com");
   await assertSucceeds(deleteDoc(doc(owner, "offices/o1/projects/p1")));
   await assertSucceeds(deleteDoc(doc(owner, "offices/o1/contacts/c1")));
@@ -461,4 +463,72 @@ test("AÇIK: ofis yöneticisi abonelik alanlarını kendisi değiştiremez", asy
   await assertFails(updateDoc(doc(owner, "offices/o1"), { plan: "APPSTORE" }));
   await assertFails(getDoc(doc(owner, "appStoreSubscriptions/123")));
   await assertFails(getDoc(doc(owner, "trialRegistry/abc")));
+});
+
+// ---------- Güvenlik denetimi (Aralık 2026) ----------
+
+const activity = (byUid = "emp") => ({
+  projectId: "p1", projectName: "Proje 1", type: "PROJE_GUNCELLENDI", text: "Güncellendi", byUid, byName: "Emp", at: "2026-12-03",
+});
+
+test("AÇIK (D2): hareket kaydı başkası adına yazılamaz, değiştirilemez, silinemez", async () => {
+  const emp = as("emp", "emp@x.com");
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p1/activities/a5"), activity()));
+  await assertFails(setDoc(doc(emp, "offices/o1/projects/p1/activities/a6"), activity("owner")));
+  await assertFails(updateDoc(doc(emp, "offices/o1/projects/p1/activities/a1"), { text: "Değişti" }));
+  await assertFails(deleteDoc(doc(emp, "offices/o1/projects/p1/activities/a1")));
+  await assertFails(deleteDoc(doc(as("owner", "owner@x.com"), "offices/o1/projects/p1/activities/a1")));
+
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/activity/f1"), activity()));
+  await assertFails(setDoc(doc(emp, "offices/o1/activity/f2"), activity("owner")));
+  await assertFails(updateDoc(doc(emp, "offices/o1/activity/f1"), { text: "Değişti" }));
+  await assertFails(deleteDoc(doc(emp, "offices/o1/activity/f1")));
+  await assertSucceeds(getDocs(collection(emp, "offices/o1/activity")));
+});
+
+test("AÇIK (D2): çalışan proje notlarını doğrudan değiştiremez; yönetici değiştirir", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "offices/o1/projects/p1"), {
+      noteList: [{ id: "n1", text: "Patronun notu", authorUid: "owner" }],
+    });
+  });
+  const emp = as("emp", "emp@x.com");
+  await assertFails(updateDoc(doc(emp, "offices/o1/projects/p1"), { noteList: [] }));
+  await assertFails(updateDoc(doc(emp, "offices/o1/projects/p1"), {
+    noteList: [{ id: "n1", text: "Değiştirildi", authorUid: "owner" }],
+  }));
+  await assertFails(setDoc(doc(emp, "offices/o1/projects/p3"), {
+    name: "Yeni", noteList: [{ id: "x", text: "sahte", authorUid: "owner" }],
+  }));
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p4"), { name: "Yeni", noteList: [] }));
+  await assertSucceeds(updateDoc(doc(emp, "offices/o1/projects/p1"), { name: "Ad değişti" }));
+  await assertSucceeds(updateDoc(doc(as("owner", "owner@x.com"), "offices/o1/projects/p1"), { noteList: [] }));
+});
+
+test("AÇIK (D1): sağlık raporu yalnızca talep edenin Storage alanına bağlanır", async () => {
+  const emp = as("emp", "emp@x.com");
+  const base = { memberUid: "emp", status: "BEKLIYOR", kind: "RAPOR", startDate: "2026-12-01", endDate: "2026-12-02", days: 2 };
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/leaveRequests/r1"), {
+    ...base, reportStoragePath: "offices/o1/leave/emp/rapor.pdf",
+  }));
+  await assertFails(setDoc(doc(emp, "offices/o1/leaveRequests/r2"), {
+    ...base, reportStoragePath: "offices/o1/leave/emp2/rapor.pdf",
+  }));
+
+  // Eski Drive bağlantılı rapor: talep eden onaydan sonra da Storage'a taşır.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/leaveRequests/r3"), {
+      ...base, status: "ONAYLANDI", reportFileUrl: "https://drive.google.com/file/d/abc/view", reportPreviewUrl: "https://drive.google.com/file/d/abc/preview",
+    });
+  });
+  await assertFails(updateDoc(doc(emp, "offices/o1/leaveRequests/r3"), { reportStoragePath: "offices/o1/leave/emp/r.pdf" }));
+  await assertFails(updateDoc(doc(as("emp2", "emp2@x.com"), "offices/o1/leaveRequests/r3"), {
+    reportStoragePath: "offices/o1/leave/emp2/r.pdf", reportFileUrl: deleteField(), reportPreviewUrl: deleteField(),
+  }));
+  await assertFails(updateDoc(doc(emp, "offices/o1/leaveRequests/r3"), {
+    reportStoragePath: "offices/o1/leave/emp/r.pdf", reportFileUrl: deleteField(), reportPreviewUrl: deleteField(), status: "BEKLIYOR",
+  }));
+  await assertSucceeds(updateDoc(doc(emp, "offices/o1/leaveRequests/r3"), {
+    reportStoragePath: "offices/o1/leave/emp/r.pdf", reportFileUrl: deleteField(), reportPreviewUrl: deleteField(),
+  }));
 });

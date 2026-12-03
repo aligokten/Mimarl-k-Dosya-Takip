@@ -127,6 +127,8 @@ struct Contact: Identifiable {
     var poaExpiryDate: String?
     var notaryName: String?
     var poaUrl: String?
+    /// Web panelinden yüklenen taranmış vekaletname (ofis Storage alanı).
+    var poaStoragePath: String?
     var notes: String?
     var createdAt: String?
 
@@ -144,6 +146,7 @@ struct Contact: Identifiable {
         poaExpiryDate = field(data, "poaExpiryDate")
         notaryName = field(data, "notaryName")
         poaUrl = field(data, "poaUrl")
+        poaStoragePath = field(data, "poaStoragePath")
         notes = field(data, "notes")
         createdAt = field(data, "createdAt")
     }

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ContactDetailView: View {
     @Environment(OfficeStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @State private var poaError: String?
     let contact: Contact
     var onEdit: () -> Void
 
@@ -85,7 +87,7 @@ struct ContactDetailView: View {
 
     @ViewBuilder
     private var poaSection: some View {
-        if contact.poaNo != nil || contact.poaDate != nil || contact.poaExpiryDate != nil || contact.notaryName != nil {
+        if contact.poaNo != nil || contact.poaDate != nil || contact.poaExpiryDate != nil || contact.notaryName != nil || contact.poaStoragePath != nil {
             Section("Vekaletname") {
                 if let poaNo = contact.poaNo { LabeledContent("Yevmiye No", value: poaNo) }
                 if let date = DateText.day(contact.poaDate) { LabeledContent("Tarih", value: date) }
@@ -96,7 +98,23 @@ struct ContactDetailView: View {
                         poaWarning(days)
                     }
                 }
-                if let url = contact.poaUrl.flatMap(URL.init(string:)) {
+                if let path = contact.poaStoragePath {
+                    // Bağlantı her açılışta Storage kurallarıyla (ofis üyeliği) alınır.
+                    Button {
+                        Task {
+                            do {
+                                openURL(try await store.downloadURL(storagePath: path))
+                            } catch {
+                                poaError = "Vekaletname açılamadı."
+                            }
+                        }
+                    } label: {
+                        Label("Vekaletnameyi aç", systemImage: "doc.richtext")
+                    }
+                    if let poaError {
+                        Text(poaError).font(.caption).foregroundStyle(.red)
+                    }
+                } else if let url = contact.poaUrl.flatMap(URL.init(string:)), url.scheme == "https" {
                     Link(destination: url) {
                         Label("Vekaletnameyi aç", systemImage: "doc.richtext")
                     }
