@@ -62,7 +62,11 @@ const DEFAULT_SERVICES: { name: string; stages: string[] }[] = [
 
 async function main() {
   const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "aligokten99@gmail.com";
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "degistirin123";
+  // Varsayılan şifre yok: tahmin edilebilir yönetici şifresiyle kurulum yapılmaz.
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "";
+  if (adminPassword.length < 12) {
+    throw new Error("SEED_ADMIN_PASSWORD en az 12 karakter olmalı (.env).");
+  }
   const adminName = process.env.SEED_ADMIN_NAME ?? "Ali Gökten";
 
   const existingAdmin = await prisma.user.findUnique({

@@ -21,8 +21,8 @@ const ALLOWED_ORIGINS = new Set([
   "https://ruhsat360.com",
   "https://directed-potion-425913-g4.web.app",
   "https://aligokten.github.io",
-  "http://localhost:5173",
-  "http://localhost:3000",
+  // Yerel geliştirme adresleri yalnızca emülatörde kabul edilir.
+  ...(process.env.FUNCTIONS_EMULATOR === "true" ? ["http://localhost:5173", "http://localhost:3000"] : []),
 ]);
 
 function setCors(req, res) {
@@ -60,8 +60,10 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function customerEmailHtml({ companyName, accessUntil }) {
-  const safeCompany = escapeHtml(companyName);
+// Müşteriye giden e-posta formdan gelen serbest metni (firma adı vb.)
+// içermez: form, Ruhsat360 adına başkasına istenen metni göndermek için
+// kullanılamasın.
+function customerEmailHtml({ accessUntil }) {
   const safeUntil = escapeHtml(accessUntil);
 
   return `
@@ -70,7 +72,7 @@ function customerEmailHtml({ companyName, accessUntil }) {
         <h1 style="margin:0 0 12px;font-size:26px;letter-spacing:-0.04em">Ruhsat360 demo davetiniz oluşturuldu</h1>
 
         <p style="font-size:15px;line-height:1.7;color:#475569">
-          Merhaba, <strong>${safeCompany}</strong> için Ruhsat360 demo başvurunuz başarıyla alındı.
+          Merhaba, Ruhsat360 demo başvurunuz başarıyla alındı.
         </p>
 
         <p style="font-size:15px;line-height:1.7;color:#475569">
@@ -78,7 +80,7 @@ function customerEmailHtml({ companyName, accessUntil }) {
         </p>
 
         <div style="margin:26px 0">
-          <a href="https://aligokten.github.io/Mimarl-k-Dosya-Takip/"
+          <a href="https://panel.ruhsat360.com/"
              style="display:inline-block;background:#f97316;color:#ffffff;text-decoration:none;font-weight:700;padding:14px 22px;border-radius:999px">
             Ruhsat360 Paneline Git
           </a>
@@ -98,15 +100,15 @@ function customerEmailHtml({ companyName, accessUntil }) {
   `;
 }
 
-function customerEmailText({ companyName, accessUntil }) {
+function customerEmailText({ accessUntil }) {
   return [
     "Ruhsat360 demo davetiniz oluşturuldu.",
     "",
-    `${companyName} için demo başvurunuz başarıyla alındı.`,
+    "Demo başvurunuz başarıyla alındı.",
     `Demo erişiminiz ${accessUntil} tarihine kadar aktif olacak şekilde hazırlanmıştır.`,
     "",
     "Panel bağlantısı:",
-    "https://aligokten.github.io/Mimarl-k-Dosya-Takip/",
+    "https://panel.ruhsat360.com/",
   ].join("\n");
 }
 
@@ -641,8 +643,8 @@ exports.createWebsitePlatformInvite = onRequest(
           sendMailBridgeEmail({
             to: email,
             subject: "Ruhsat360 demo davetiniz oluşturuldu",
-            html: customerEmailHtml({ companyName, accessUntil }),
-            text: customerEmailText({ companyName, accessUntil }),
+            html: customerEmailHtml({ accessUntil }),
+            text: customerEmailText({ accessUntil }),
           }),
           sendMailBridgeEmail({
             to: "info@ruhsat360.com",
@@ -794,14 +796,36 @@ exports.acceptPasswordInvite = onCall(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
     }
-
-    const uid = request.auth.uid;
-    const email = cleanEmail(request.auth.token.email);
     const password = String((request.data && request.data.password) || "");
-
-    if (!email || !password) {
+    if (!cleanEmail(request.auth.token.email) || !password) {
       throw new HttpsError("invalid-argument", "E-posta ve şifre gerekli.");
     }
+    return joinOfficeFromInvite(request, { password });
+  }
+);
+
+// Doğrulanmış e-postayla (Google, Apple ya da doğrulanmış e-posta/şifre)
+// giren davetli: geçici şifre gerekmez, e-posta sahipliği kanıttır. Üyelik
+// kullanıcı sınırı kontrol edilerek sunucuda açılır (kurallar istemcinin
+// davetle kendi üyeliğini yazmasına izin vermez).
+exports.acceptEmailInvite = onCall(
+  { region: "europe-west1", maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Önce giriş yapılmalı.");
+    }
+    if (!cleanEmail(request.auth.token.email) || request.auth.token.email_verified !== true) {
+      throw new HttpsError("failed-precondition", "Doğrulanmış bir e-posta adresiyle giriş yapın.");
+    }
+    return joinOfficeFromInvite(request, { verifiedEmail: true });
+  }
+);
+
+async function joinOfficeFromInvite(request, { password = "", verifiedEmail = false }) {
+  {
+    const uid = request.auth.uid;
+    const email = cleanEmail(request.auth.token.email);
+    const token = request.auth.token || {};
 
     const indexRef = db.collection("employeeInvites").doc(email);
 
@@ -819,7 +843,7 @@ exports.acceptPasswordInvite = onCall(
         return { error: "no-office" };
       }
 
-      if ((index.failedAttempts || 0) >= MAX_INVITE_ATTEMPTS) {
+      if (!verifiedEmail && (index.failedAttempts || 0) >= MAX_INVITE_ATTEMPTS) {
         return { error: "locked" };
       }
 
@@ -841,9 +865,11 @@ exports.acceptPasswordInvite = onCall(
       const office = officeSnap.data() || {};
       const invite = inviteSnap.exists ? inviteSnap.data() || {} : {};
       const tempPassword = invite.tempPassword || index.tempPassword || "";
-      const passwordOk = invite.tempPasswordHash
-        ? matchesHashedSecret(invite.tempPasswordHash, password)
-        : Boolean(tempPassword) && sameSecret(tempPassword, password);
+      const passwordOk = verifiedEmail
+        ? true
+        : invite.tempPasswordHash
+          ? matchesHashedSecret(invite.tempPasswordHash, password)
+          : Boolean(tempPassword) && sameSecret(tempPassword, password);
 
       if (!passwordOk) {
         tx.update(indexRef, {
@@ -874,9 +900,11 @@ exports.acceptPasswordInvite = onCall(
         {
           uid,
           email,
-          displayName,
+          displayName: verifiedEmail ? cleanText(token.name, 120) || displayName : displayName,
+          ...(verifiedEmail && token.picture ? { photoURL: cleanText(token.picture, 500) } : {}),
           role,
-          mustChangePassword: true,
+          // Geçici şifreyle girene ilk girişte şifre değiştirtilir.
+          mustChangePassword: !verifiedEmail,
           createdAt: nowIso,
         },
         { merge: true }
@@ -942,7 +970,7 @@ exports.acceptPasswordInvite = onCall(
         throw new HttpsError("internal", "Üyelik oluşturulamadı.");
     }
   }
-);
+}
 
 // ---------------------------------------------------------------------------
 // Proje yazma işlemleri (native uygulama)
@@ -2287,6 +2315,8 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
 // ---------------------------------------------------------------------------
 
 const MEMBER_ROLES = ["ADMIN", "STAFF", "STAJYER"];
+// Başka ofisin bekleyen daveti bu süreden sonra e-postayı kilitlemez.
+const INVITE_TTL_DAYS = 14;
 
 function tempPasswordValue() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
@@ -2319,8 +2349,19 @@ exports.createEmployeeInvite = onCall(
     if (invitesSnap.docs.some((d) => d.id === email)) {
       throw new HttpsError("already-exists", "Bu e-posta için zaten bekleyen davet var.");
     }
+    // Başka ofisin bekleyen daveti: o ofiste davet hâlâ duruyor ve süresi
+    // dolmadıysa engeller. Bayat (silinmiş ya da süresi geçmiş) davet bir
+    // e-postayı kalıcı olarak kilitleyemez.
     if (existingIndex.exists && existingIndex.get("officeId") !== officeId) {
-      throw new HttpsError("already-exists", "Bu e-posta başka bir ofise davet edilmiş.");
+      const otherOfficeId = cleanText(existingIndex.get("officeId"), 200);
+      const createdMs = Date.parse(String(existingIndex.get("createdAt") || "")) || 0;
+      const fresh = Date.now() - createdMs < INVITE_TTL_DAYS * 24 * 60 * 60 * 1000;
+      const otherInvite = otherOfficeId
+        ? await db.collection("offices").doc(otherOfficeId).collection("invites").doc(email).get()
+        : null;
+      if (fresh && otherInvite && otherInvite.exists) {
+        throw new HttpsError("already-exists", "Bu e-posta başka bir ofise davet edilmiş.");
+      }
     }
     const maxMembers = Number(office.maxMembers) || 10;
     if (membersSnap.size + invitesSnap.size >= maxMembers) {

@@ -894,6 +894,61 @@ test("çalışan daveti: yalnızca yönetici; şifre özetlenir ve davetle giri�
   assert.equal(await adminGet("offices/o1/invites/yeni2@x.com"), null);
 });
 
+test("davet (D6): doğrulanmış e-postayla şifresiz katılım; kullanıcı sınırı uygulanır", async () => {
+  const joiner = await verifiedCaller("yeni@x.com");
+  const res = await joiner.call("acceptEmailInvite");
+  assert.equal(res.data.officeId, "o1");
+  const member = await adminGet(`offices/o1/members/${joiner.uid}`);
+  assert.equal(member.role, "STAFF");
+  assert.equal(member.mustChangePassword, false);
+  assert.equal(await adminGet("employeeInvites/yeni@x.com"), null);
+
+  // Sınır doluyken davetli katılamaz.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "offices/o1"), { maxMembers: 2 }, { merge: true });
+    await setDoc(doc(db, "offices/o1/invites/fazla@x.com"), { email: "fazla@x.com", role: "STAFF" });
+    await setDoc(doc(db, "employeeInvites/fazla@x.com"), { email: "fazla@x.com", role: "STAFF", officeId: "o1" });
+  });
+  const extra = await verifiedCaller("fazla@x.com");
+  await expectCode(extra.call("acceptEmailInvite"), "failed-precondition");
+  assert.equal(await adminGet(`offices/o1/members/${extra.uid}`), null);
+});
+
+test("davet (D6): doğrulanmamış e-postayla şifresiz katılım reddedilir", async () => {
+  const { call } = await signUpAndAccept("yeni@x.com", "Hesap123");
+  void call;
+  const app = apps[apps.length - 1];
+  await expectCode(httpsCallable(getFunctions(app, "europe-west1"), "acceptEmailInvite")({}), "failed-precondition");
+});
+
+test("davet (D7): başka ofisin bayat daveti e-postayı kilitlemez", async () => {
+  await projectCaller("yonetici3@x.com", "ADMIN");
+  const adminApp = apps[apps.length - 1];
+  const invite = httpsCallable(getFunctions(adminApp, "europe-west1"), "createEmployeeInvite");
+  // Güncel ve o ofiste duran davet engeller.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "offices/o9"), { name: "Başka", ownerUid: "x", accessStatus: "ACTIVE" });
+    await setDoc(doc(db, "offices/o9/invites/hedef@x.com"), { email: "hedef@x.com", role: "STAFF" });
+    await setDoc(doc(db, "employeeInvites/hedef@x.com"), {
+      email: "hedef@x.com", officeId: "o9", role: "STAFF", createdAt: new Date().toISOString(),
+    });
+    await setDoc(doc(db, "employeeInvites/eski@x.com"), {
+      email: "eski@x.com", officeId: "o9", role: "STAFF", createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    await setDoc(doc(db, "offices/o9/invites/eski@x.com"), { email: "eski@x.com", role: "STAFF" });
+    await setDoc(doc(db, "employeeInvites/yetim@x.com"), {
+      email: "yetim@x.com", officeId: "o9", role: "STAFF", createdAt: new Date().toISOString(),
+    });
+  });
+  await expectCode(invite({ officeId: "o1", email: "hedef@x.com" }), "already-exists");
+  await invite({ officeId: "o1", email: "eski@x.com" });
+  assert.equal((await adminGet("employeeInvites/eski@x.com")).officeId, "o1");
+  await invite({ officeId: "o1", email: "yetim@x.com" });
+  assert.equal((await adminGet("employeeInvites/yetim@x.com")).officeId, "o1");
+});
+
 // ---------------------------------------------------------------------------
 // Ofis sohbeti: şikayet ve sonuçlandırma (Faz 8)
 // ---------------------------------------------------------------------------

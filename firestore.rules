@@ -27,16 +27,7 @@ service cloud.firestore {
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'ADMIN';
     }
 
-    function isLegacyOfficeOwner() {
-      return signedIn() &&
-        exists(/databases/$(database)/documents/office/main) &&
-        get(/databases/$(database)/documents/office/main).data.ownerUid == request.auth.uid;
-    }
 
-    function hasLegacyInvite() {
-      return verifiedEmail() &&
-        exists(/databases/$(database)/documents/invites/$(request.auth.token.email));
-    }
 
     function myIndexPath() {
       return /databases/$(database)/documents/userOfficeIndex/$(request.auth.uid);
@@ -120,24 +111,8 @@ service cloud.firestore {
       return hasOfficeMembership(officeId) && isOfficeActive(officeId);
     }
 
-    function employeeInvitePathForEmail(email) {
-      return /databases/$(database)/documents/employeeInvites/$(email);
-    }
 
-    function officeEmployeeInvitePathForEmail(officeId, email) {
-      return /databases/$(database)/documents/offices/$(officeId)/invites/$(email);
-    }
 
-    function hasEmployeeInviteForOffice(officeId) {
-      return verifiedEmail() &&
-        (
-          (
-            exists(employeeInvitePathForEmail(request.auth.token.email)) &&
-            get(employeeInvitePathForEmail(request.auth.token.email)).data.officeId == officeId
-          ) ||
-          exists(officeEmployeeInvitePathForEmail(officeId, request.auth.token.email))
-        );
-    }
 
     function myMemberPath(officeId) {
       return /databases/$(database)/documents/offices/$(officeId)/members/$(request.auth.uid);
@@ -154,21 +129,6 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
     }
 
-    // Davetle üye olurken seçilen rol, davetteki rolle aynı olmalı
-    // (davette rol yoksa varsayılan EMPLOYEE).
-    function inviteRoleMatches(officeId) {
-      let email = request.auth.token.email;
-      let role = request.resource.data.get('role', 'EMPLOYEE');
-      return (
-          exists(officeEmployeeInvitePathForEmail(officeId, email)) &&
-          get(officeEmployeeInvitePathForEmail(officeId, email)).data.get('role', 'EMPLOYEE') == role
-        ) ||
-        (
-          exists(employeeInvitePathForEmail(email)) &&
-          get(employeeInvitePathForEmail(email)).data.officeId == officeId &&
-          get(employeeInvitePathForEmail(email)).data.get('role', 'EMPLOYEE') == role
-        );
-    }
 
     // Sağlık raporu yalnızca talep edenin Storage alanında olabilir.
     function ownLeaveReportPath(officeId, data) {
@@ -211,9 +171,8 @@ service cloud.firestore {
 
     match /members/{uid} {
       allow read: if isLegacyMember();
-      allow create: if signedIn() &&
-        request.auth.uid == uid &&
-        (isLegacyOfficeOwner() || hasLegacyInvite());
+      // Eski tek ofis yapısına yeni üye eklenmez.
+      allow create: if false;
       allow update: if isLegacyAdmin() ||
         (request.auth.uid == uid && !changesAny(['role', 'uid', 'email']));
       allow delete: if isLegacyAdmin();
@@ -267,7 +226,7 @@ service cloud.firestore {
     match /notifications/{id} {
       allow read: if signedIn() &&
         resource.data.forUid == request.auth.uid;
-      allow create: if isLegacyMember();
+      allow create: if false;
       allow update, delete: if signedIn() &&
         resource.data.forUid == request.auth.uid;
     }
@@ -289,20 +248,9 @@ service cloud.firestore {
       allow get: if isPlatformAdmin() ||
         (verifiedEmail() && request.auth.token.email == email);
       allow list: if isPlatformAdmin();
-      // Davet yalnızca ofis yöneticisince oluşturulur; geçici şifre (düz ya da
-      // özet) istemciden yazılamaz, şifreli davet createEmployeeInvite ile açılır.
-      allow create: if isPlatformAdmin() ||
-        (
-          isOfficeAdmin(request.resource.data.officeId) &&
-          noInviteSecret()
-        );
-      // Davet başka bir ofise taşınamaz; yalnızca sahibi ofisin yöneticisi değiştirir.
-      allow update: if isPlatformAdmin() ||
-        (
-          isOfficeAdmin(resource.data.officeId) &&
-          request.resource.data.officeId == resource.data.officeId &&
-          noInviteSecret()
-        );
+      // Genel davet dizini yalnızca sunucuda (createEmployeeInvite) yazılır:
+      // böylece bir ofis, başka ofisin çalışanının e-postasını kilitleyemez.
+      allow create, update: if isPlatformAdmin();
       allow delete: if isPlatformAdmin() ||
         (verifiedEmail() && request.auth.token.email == email) ||
         isOfficeAdmin(resource.data.officeId);
@@ -382,17 +330,13 @@ service cloud.firestore {
             resource.data.email == request.auth.token.email
           );
 
+        // Davetle üyelik sunucuda (acceptEmailInvite / acceptPasswordInvite)
+        // kullanıcı sınırı kontrol edilerek açılır.
         allow create: if isPlatformAdmin() ||
           (
             signedIn() &&
             request.auth.uid == uid &&
             isOfficeOwner(officeId)
-          ) ||
-          (
-            signedIn() &&
-            request.auth.uid == uid &&
-            hasEmployeeInviteForOffice(officeId) &&
-            inviteRoleMatches(officeId)
           );
 
         // Rol ve kimlik alanlarını yalnızca ofis yöneticisi değiştirir;

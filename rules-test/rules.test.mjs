@@ -85,14 +85,9 @@ test("ofis sahibi bir çalışanı ADMIN yapar", async () => {
   await assertSucceeds(updateDoc(doc(db, "offices/o1/members/emp"), { role: "ADMIN" }));
 });
 
-test("davetli kullanıcı (ofis daveti) davetteki rolle üye olur", async () => {
-  const db = as("new", "new@x.com");
-  await assertSucceeds(setDoc(doc(db, "offices/o1/members/new"), { uid: "new", email: "new@x.com", role: "EMPLOYEE" }));
-});
-
-test("davetli kullanıcı (employeeInvites) davetteki rolle üye olur", async () => {
-  const db = as("new2", "new2@x.com");
-  await assertSucceeds(setDoc(doc(db, "offices/o1/members/new2"), { uid: "new2", email: "new2@x.com", role: "EMPLOYEE" }));
+test("AÇIK (D6): davetli kullanıcı üyeliğini istemciden yazamaz (sunucu sınırı denetler)", async () => {
+  await assertFails(setDoc(doc(as("new", "new@x.com"), "offices/o1/members/new"), { uid: "new", email: "new@x.com", role: "EMPLOYEE" }));
+  await assertFails(setDoc(doc(as("new2", "new2@x.com"), "offices/o1/members/new2"), { uid: "new2", email: "new2@x.com", role: "EMPLOYEE" }));
 });
 
 test("çalışan ofisin onboarding alanını günceller", async () => {
@@ -124,7 +119,8 @@ test("davetli (doğrulanmış e-posta) kendi davetini okur ve kabul sonrası sil
 test("ofis yöneticisi çalışan daveti oluşturur", async () => {
   const db = as("owner", "owner@x.com");
   await assertSucceeds(setDoc(doc(db, "offices/o1/invites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF" }));
-  await assertSucceeds(setDoc(doc(db, "employeeInvites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF", officeId: "o1" }));
+  // Genel davet dizini yalnızca sunucuda (createEmployeeInvite) yazılır.
+  await assertFails(setDoc(doc(db, "employeeInvites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF", officeId: "o1" }));
 });
 
 test("çalışan ofisten kendisi ayrılır", async () => {
@@ -304,8 +300,9 @@ test("AÇIK (M2): başka ofisin çalışan daveti kendi ofisine taşınamaz", as
   await assertFails(setDoc(doc(db, "employeeInvites/new2@x.com"), { email: "new2@x.com", officeId: "o2", role: "STAFF" }));
   await assertFails(updateDoc(doc(db, "employeeInvites/new2@x.com"), { officeId: "o2" }));
   await assertFails(deleteDoc(doc(db, "employeeInvites/new2@x.com")));
-  await assertSucceeds(updateDoc(doc(as("owner", "owner@x.com"), "employeeInvites/new2@x.com"), { role: "STAFF" }));
+  await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "employeeInvites/new2@x.com"), { role: "ADMIN" }));
   await assertFails(updateDoc(doc(as("owner", "owner@x.com"), "employeeInvites/new2@x.com"), { officeId: "o2" }));
+  await assertSucceeds(deleteDoc(doc(as("owner", "owner@x.com"), "employeeInvites/new2@x.com")));
 });
 
 test("AÇIK (M3): başka ofisin takip kaydı değiştirilemez veya silinemez", async () => {

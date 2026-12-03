@@ -376,39 +376,35 @@ async function acceptEmployeeInviteForUser(
     return null;
   }
 
+  // Doğrulanmamış e-postayla (ilk kez e-posta/şifre) gelen davetli geçici
+  // şifre akışını (acceptPasswordInvite) kullanır.
+  if (!fbUser.emailVerified) {
+    return null;
+  }
+
   const invite = await findEmployeeInviteForUser(fbUser);
 
   if (!invite?.officeId) {
     return null;
   }
 
-  const officeId = invite.officeId;
-
-  const member: Member = {
-    uid: fbUser.uid,
-    email,
-    displayName:
-      fbUser.displayName ||
-      invite.displayName?.trim() ||
-      email.split("@")[0],
-    photoURL: fbUser.photoURL || undefined,
-    role: invite.role || "EMPLOYEE",
-    mustChangePassword: false,
-    createdAt: invite.createdAt || now(),
-  };
-
-  await setDoc(
-    doc(db(), "offices", officeId, "members", fbUser.uid),
-    stripUndefined(member),
-    { merge: true }
+  // Üyelik sunucuda, kullanıcı sınırı kontrol edilerek açılır; kurallar
+  // istemcinin davetle kendi üyeliğini yazmasına izin vermez.
+  const accept = httpsCallable<Record<string, never>, { officeId: string; role: string }>(
+    functions(),
+    "acceptEmailInvite"
   );
+  let officeId: string;
+  try {
+    officeId = (await accept({})).data.officeId;
+  } catch (err) {
+    console.warn("Davet kabul edilemedi:", err);
+    return null;
+  }
 
-  await ensureUserOfficeIndex(fbUser, officeId, member);
-
-  await deleteDoc(doc(db(), "offices", officeId, "invites", email)).catch(
-    () => {}
-  );
-  await deleteDoc(doc(db(), "employeeInvites", email)).catch(() => {});
+  const meSnap = await getDoc(doc(db(), "offices", officeId, "members", fbUser.uid));
+  if (!meSnap.exists()) return null;
+  const member = meSnap.data() as Member;
 
   return {
     officeId,
