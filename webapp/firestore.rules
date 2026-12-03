@@ -170,6 +170,24 @@ service cloud.firestore {
         );
     }
 
+    // Sağlık raporu yalnızca talep edenin Storage alanında olabilir.
+    function ownLeaveReportPath(officeId, data) {
+      return !('reportStoragePath' in data) ||
+        (
+          data.reportStoragePath is string &&
+          data.reportStoragePath.matches('offices/' + officeId + '/leave/' + request.auth.uid + '/[^/]+')
+        );
+    }
+
+    // Hareket kaydı (proje ve ofis akışı): üye yalnızca kendi adına ekler;
+    // kayıtlar değiştirilemez ve silinemez (denetim izi).
+    function isOwnActivity() {
+      return request.resource.data.byUid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['projectId', 'projectName', 'type', 'text', 'byUid', 'byName', 'at', 'ts']) &&
+        request.resource.data.text is string &&
+        request.resource.data.text.size() <= 1000;
+    }
+
     function isOfficeOwner(officeId) {
       return signedIn() &&
         exists(/databases/$(database)/documents/offices/$(officeId)) &&
@@ -497,13 +515,24 @@ service cloud.firestore {
           (hasOfficeAccess(officeId) && resource.data.memberUid == request.auth.uid);
         allow create: if hasOfficeAccess(officeId) &&
           request.resource.data.memberUid == request.auth.uid &&
-          request.resource.data.status == 'BEKLIYOR';
+          request.resource.data.status == 'BEKLIYOR' &&
+          ownLeaveReportPath(officeId, request.resource.data);
         allow update: if isOfficeAdmin(officeId) ||
           (
             hasOfficeAccess(officeId) &&
             resource.data.memberUid == request.auth.uid &&
             resource.data.status == 'BEKLIYOR' &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['startDate', 'endDate', 'days'])
+          ) ||
+          // Eski Drive bağlantılı raporu talep eden kendi Storage alanına taşır.
+          (
+            hasOfficeAccess(officeId) &&
+            resource.data.memberUid == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['reportStoragePath', 'reportFileUrl', 'reportPreviewUrl']) &&
+            !('reportFileUrl' in request.resource.data) &&
+            !('reportPreviewUrl' in request.resource.data) &&
+            ownLeaveReportPath(officeId, request.resource.data)
           );
         allow delete: if isOfficeAdmin(officeId) ||
           (
@@ -515,15 +544,43 @@ service cloud.firestore {
 
       // Projeler ve kişiler: tüm üyeler okur, ekler ve düzenler; silme yalnızca
       // yöneticide (ürün kararı, 30 Kasım 2026).
+      // Notlar (noteList) sunucuda yazılır (addProjectNote / projectAction):
+      // not yalnızca yazanı ya da yönetici değiştirir. Yönetici doğrudan da
+      // düzenleyebilir.
       match /projects/{projectId} {
-        allow read, create, update: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        allow create: if isPlatformAdmin() ||
+          (
+            hasOfficeAccess(officeId) &&
+            request.resource.data.get('noteList', []).size() == 0
+          );
+        allow update: if isPlatformAdmin() ||
+          isOfficeAdmin(officeId) ||
+          (
+            hasOfficeAccess(officeId) &&
+            !changesAny(['noteList'])
+          );
         allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
 
-        // Alt koleksiyonlar (activities). {rest=**} tek başına kullanılmaz:
-        // rules v2'de sıfır segmenti de eşleyip proje belgesini silmeye açardı.
-        match /{sub}/{rest=**} {
-          allow read, write: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        match /activities/{activityId} {
+          allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
+          allow create: if hasOfficeAccess(officeId) && isOwnActivity();
+          allow update, delete: if isPlatformAdmin();
         }
+
+        // Diğer alt koleksiyonlar. {rest=**} tek başına kullanılmaz: rules
+        // v2'de sıfır segmenti de eşleyip proje belgesini silmeye açardı.
+        match /{sub}/{rest=**} {
+          allow read, write: if sub != 'activities' &&
+            (hasOfficeAccess(officeId) || isPlatformAdmin());
+        }
+      }
+
+      // Ofis geneli hareket akışı ("Son İşlemler"): ekle, değiştirme/silme yok.
+      match /activity/{activityId} {
+        allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        allow create: if hasOfficeAccess(officeId) && isOwnActivity();
+        allow update, delete: if isPlatformAdmin();
       }
 
       match /contacts/{contactId} {
@@ -544,7 +601,7 @@ service cloud.firestore {
       // kendisini ve members/invites/notifications'ı da kapsayıp yukarıdaki
       // kısıtlamaları geçersiz kılıyordu.
       match /{sub}/{rest=**} {
-        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos', 'chat', 'chatReports', 'chatPrefs']) &&
+        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos', 'chat', 'chatReports', 'chatPrefs', 'activity']) &&
           (hasOfficeAccess(officeId) || isPlatformAdmin());
       }
     }

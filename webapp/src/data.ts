@@ -27,6 +27,7 @@ import {
   orderBy,
   writeBatch,
   serverTimestamp,
+  deleteField,
   type Unsubscribe,
 } from "firebase/firestore";
 import {
@@ -37,7 +38,13 @@ import {
 } from "firebase/storage";
 import { httpsCallable } from "firebase/functions";
 import { auth, db, functions, storage, googleProvider, appleProvider } from "./firebase";
-import { applySharedDriveClientId, deleteDriveFile } from "./drive";
+import {
+  applySharedDriveClientId,
+  deleteDriveFile,
+  downloadDriveFile,
+  driveFileIdFromUrl,
+  revokeDrivePublicLink,
+} from "./drive";
 import { playNotificationChime } from "./notifySound";
 import { sanitizeTemplateHtml } from "./sanitizeHtml";
 import type {
@@ -47,6 +54,7 @@ import type {
   ChatMessage,
   Contact,
   CustomTemplate,
+  DocumentKind,
   Invite,
   LeaveKind,
   LeaveRequest,
@@ -1778,8 +1786,7 @@ export async function createLeaveRequest(input: {
   reportDiagnosis?: string;
   reportHospital?: string;
   reportDoctor?: string;
-  reportFileUrl?: string;
-  reportPreviewUrl?: string;
+  reportStoragePath?: string;
 }): Promise<void> {
   const who = currentName();
   const days = leaveDaysBetween(input.startDate, input.endDate);
@@ -1797,8 +1804,7 @@ export async function createLeaveRequest(input: {
       reportDiagnosis: input.reportDiagnosis,
       reportHospital: input.reportHospital,
       reportDoctor: input.reportDoctor,
-      reportFileUrl: input.reportFileUrl,
-      reportPreviewUrl: input.reportPreviewUrl,
+      reportStoragePath: input.reportStoragePath,
       status: "BEKLIYOR" as LeaveStatus,
       createdAt: now(),
     })
@@ -2179,6 +2185,258 @@ function detectDesktopApp(): boolean {
   }
 }
 const IS_DESKTOP_APP = typeof window !== "undefined" && detectDesktopApp();
+
+// ---- Ofis dosyaları (Firebase Storage) ----
+// Evrak, vekaletname ve sağlık raporu Drive'a "bağlantıya sahip herkes"
+// izniyle değil, ofis üyeliğini denetleyen Storage kurallarının arkasına
+// yüklenir. Kayıtta kalıcı bağlantı tutulmaz; dosya açılırken yetkili
+// bağlantı alınır (openStorageDocument).
+
+export const OFFICE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
+// Uzantıya göre içerik türü: storage.rules / functions isAllowedDocumentType
+// ile aynı liste.
+const OFFICE_FILE_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  heic: "image/heic",
+  webp: "image/webp",
+  gif: "image/gif",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  dwg: "application/acad",
+  dxf: "application/dxf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  zip: "application/zip",
+};
+
+function fileExtension(name: string): string {
+  const m = /\.([a-z0-9]{1,8})$/i.exec(name);
+  return m ? m[1].toLowerCase() : "";
+}
+
+export function officeFileContentType(file: File, { pdfOrImageOnly = false } = {}): string {
+  const ext = fileExtension(file.name);
+  let type = OFFICE_FILE_TYPES[ext] ?? "";
+  if (!type && file.type.startsWith("image/")) type = file.type;
+  if (!type && file.type === "application/pdf") type = "application/pdf";
+  if (!type) throw new Error("Bu dosya türü yüklenemez (PDF, görsel, DWG/DXF, Word, Excel ya da ZIP).");
+  if (pdfOrImageOnly && !(type === "application/pdf" || type.startsWith("image/"))) {
+    throw new Error("Yalnızca PDF ya da görsel yükleyebilirsiniz.");
+  }
+  if (file.size >= OFFICE_FILE_MAX_BYTES) throw new Error("Dosya 25 MB'tan büyük olamaz.");
+  return type;
+}
+
+function storageFileName(file: File, label: string): string {
+  const ext = fileExtension(file.name) || "bin";
+  const slug = label
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ş/g, "s")
+    .replace(/ı/g, "i").replace(/ö/g, "o").replace(/ç/g, "c")
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dosya";
+  return `${uid().replace(/-/g, "")}-${slug}.${ext}`;
+}
+
+function requireOfficeId(): string {
+  const officeId = currentOfficeId();
+  if (!officeId) throw new Error("Ofis bulunamadı.");
+  return officeId;
+}
+
+// Proje evrakı: Storage'a yüklenir, kayıt addProjectDocument ile sunucuda
+// açılır (hareket kaydı ve bildirim orada üretilir). Fiziksel konum gibi ek
+// alanlar projectAction/updateDocument ile işlenir.
+export async function uploadProjectDocument(
+  projectId: string,
+  file: File,
+  name: string,
+  extra: { projectServiceId?: string; kind?: DocumentKind; physicalLocation?: string } = {}
+): Promise<string | null> {
+  const officeId = requireOfficeId();
+  const contentType = officeFileContentType(file);
+  const storagePath = `offices/${officeId}/projects/${projectId}/documents/${storageFileName(file, name)}`;
+  await uploadBytes(storageRef(storage(), storagePath), file, { contentType });
+  const add = httpsCallable<Record<string, unknown>, { documentId: string | null }>(
+    functions(),
+    "addProjectDocument"
+  );
+  const res = await add({
+    officeId,
+    projectId,
+    storagePath,
+    name,
+    contentType,
+    size: file.size,
+    ...(extra.projectServiceId ? { projectServiceId: extra.projectServiceId } : {}),
+  });
+  const documentId = res.data.documentId;
+  if (documentId && extra.kind && extra.kind !== "DIJITAL") {
+    await projectActionCall({
+      action: "updateDocument",
+      projectId,
+      documentId,
+      kind: extra.kind,
+      ...(extra.physicalLocation ? { physicalLocation: extra.physicalLocation } : {}),
+    });
+  }
+  return documentId;
+}
+
+async function projectActionCall(data: Record<string, unknown>): Promise<void> {
+  const call = httpsCallable(functions(), "projectAction");
+  await call({ officeId: requireOfficeId(), ...data });
+}
+
+// Proje notları sunucuda yazılır: kurallar notList'i yöneticiler dışında
+// doğrudan değiştirmeye kapalıdır; not yalnızca yazanı ya da yönetici siler.
+export async function addProjectNote(projectId: string, text: string): Promise<void> {
+  const call = httpsCallable(functions(), "addProjectNote");
+  await call({ officeId: requireOfficeId(), projectId, text });
+}
+
+export async function deleteProjectNote(projectId: string, noteId: string): Promise<void> {
+  await projectActionCall({ action: "deleteNote", projectId, noteId });
+}
+
+// Sağlık raporu: yalnızca talep eden ve ofis yöneticisi okuyabilir.
+export async function uploadLeaveReport(file: File): Promise<string> {
+  const officeId = requireOfficeId();
+  const me = currentName();
+  const contentType = officeFileContentType(file, { pdfOrImageOnly: true });
+  const storagePath = `offices/${officeId}/leave/${me.uid}/${storageFileName(file, "saglik-raporu")}`;
+  await uploadBytes(storageRef(storage(), storagePath), file, { contentType });
+  return storagePath;
+}
+
+// Vekaletname: ofis üyeleri okur.
+export async function uploadPoaFile(contactId: string, file: File): Promise<string> {
+  const officeId = requireOfficeId();
+  const contentType = officeFileContentType(file, { pdfOrImageOnly: true });
+  const storagePath = `offices/${officeId}/contacts/${contactId}/${storageFileName(file, "vekaletname")}`;
+  await uploadBytes(storageRef(storage(), storagePath), file, { contentType });
+  await updateDoc(officeDoc("contacts", contactId), {
+    poaStoragePath: storagePath,
+    poaUrl: deleteField(),
+  });
+  return storagePath;
+}
+
+// ---- Eski Drive dosyalarını güvene alma ----
+// Önceki sürümler evrakı, vekaletnameyi ve sağlık raporunu Drive'a
+// "bağlantıya sahip herkes görüntüleyebilir" izniyle yüklüyordu. Bu araç,
+// Drive'ı bağlı kullanıcının yüklediği dosyaları Storage'a kopyalar, kaydı
+// Storage yoluna çevirir ve Drive'daki herkese açık izni kaldırır.
+// drive.file kapsamı gereği her kullanıcı yalnızca kendi yüklediği dosyaları
+// taşıyabilir; diğerleri "başkasına ait" olarak sayılır.
+export interface DriveSecureResult {
+  moved: number;
+  notMine: number;
+  failed: number;
+}
+
+export async function secureLegacyDriveFiles(
+  onProgress?: (done: number, total: number) => void
+): Promise<DriveSecureResult> {
+  const officeId = requireOfficeId();
+  const me = currentName();
+  const result: DriveSecureResult = { moved: 0, notMine: 0, failed: 0 };
+
+  type Job = { fileId: string; run: (file: File, contentType: string) => Promise<void>; pdfOrImageOnly?: boolean };
+  const jobs: Job[] = [];
+
+  for (const project of state.projects) {
+    for (const d of project.documents ?? []) {
+      if (d.storagePath) continue;
+      const fileId = driveFileIdFromUrl(d.url) ?? driveFileIdFromUrl(d.previewUrl);
+      if (!fileId) continue;
+      jobs.push({
+        fileId,
+        run: async (file, contentType) => {
+          const storagePath = `offices/${officeId}/projects/${project.id}/documents/${storageFileName(file, d.name || "evrak")}`;
+          await uploadBytes(storageRef(storage(), storagePath), file, { contentType });
+          const ref = officeDoc("projects", project.id);
+          const fresh = await getDoc(ref);
+          const docs = ((fresh.data()?.documents ?? []) as ProjectDocumentRecord[]).map((x) => {
+            if (x.id !== d.id) return x;
+            const { url: _u, previewUrl: _p, ...rest } = x;
+            void _u;
+            void _p;
+            return { ...rest, storagePath, contentType, size: file.size };
+          });
+          await updateDoc(ref, { documents: docs });
+        },
+      });
+    }
+  }
+
+  for (const c of state.contacts) {
+    if (c.poaStoragePath) continue;
+    const fileId = driveFileIdFromUrl(c.poaUrl);
+    if (!fileId) continue;
+    jobs.push({
+      fileId,
+      pdfOrImageOnly: true,
+      run: async (file, contentType) => {
+        const storagePath = `offices/${officeId}/contacts/${c.id}/${storageFileName(file, "vekaletname")}`;
+        await uploadBytes(storageRef(storage(), storagePath), file, { contentType });
+        await updateDoc(officeDoc("contacts", c.id), { poaStoragePath: storagePath, poaUrl: deleteField() });
+      },
+    });
+  }
+
+  for (const r of state.leaveRequests) {
+    if (r.memberUid !== me.uid || r.reportStoragePath) continue;
+    const fileId = driveFileIdFromUrl(r.reportFileUrl) ?? driveFileIdFromUrl(r.reportPreviewUrl);
+    if (!fileId) continue;
+    jobs.push({
+      fileId,
+      pdfOrImageOnly: true,
+      run: async (file, contentType) => {
+        const storagePath = `offices/${officeId}/leave/${me.uid}/${storageFileName(file, "saglik-raporu")}`;
+        await uploadBytes(storageRef(storage(), storagePath), file, { contentType });
+        await updateDoc(officeDoc("leaveRequests", r.id), {
+          reportStoragePath: storagePath,
+          reportFileUrl: deleteField(),
+          reportPreviewUrl: deleteField(),
+        });
+      },
+    });
+  }
+
+  let done = 0;
+  onProgress?.(0, jobs.length);
+  for (const job of jobs) {
+    try {
+      let downloaded;
+      try {
+        downloaded = await downloadDriveFile(job.fileId);
+      } catch {
+        result.notMine += 1; // başka kullanıcının Drive'ında ya da silinmiş
+        continue;
+      }
+      const file = new File([downloaded.blob], downloaded.name, { type: downloaded.mimeType });
+      const contentType = officeFileContentType(file, { pdfOrImageOnly: job.pdfOrImageOnly });
+      await job.run(file, contentType);
+      await revokeDrivePublicLink(job.fileId);
+      result.moved += 1;
+    } catch (err) {
+      console.warn("Drive dosyası taşınamadı", job.fileId, err);
+      result.failed += 1;
+    } finally {
+      done += 1;
+      onProgress?.(done, jobs.length);
+    }
+  }
+  return result;
+}
+
+type ProjectDocumentRecord = { id: string; url?: string; previewUrl?: string; [key: string]: unknown };
 
 // Ofis ortak alanındaki (Firebase Storage) evrakı yeni sekmede açar.
 // Bağlantı her açılışta alınır; Storage kuralları ofis üyeliğini denetler.

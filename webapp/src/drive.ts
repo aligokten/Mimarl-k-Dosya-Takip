@@ -359,6 +359,38 @@ export async function uploadSharedPdf(
   };
 }
 
+// Uygulamanın bu kullanıcı adına oluşturduğu dosyayı indirir (drive.file).
+export async function downloadDriveFile(
+  fileId: string
+): Promise<{ name: string; mimeType: string; blob: Blob }> {
+  const meta = await (
+    await driveFetch(
+      `https://www.googleapis.com/drive/v3/files/${fileId}?fields=name,mimeType`
+    )
+  ).json();
+  const resp = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`
+  );
+  return {
+    name: String(meta.name ?? "dosya"),
+    mimeType: String(meta.mimeType ?? ""),
+    blob: await resp.blob(),
+  };
+}
+
+// "Bağlantıya sahip herkes" iznini kaldırır (izin yoksa sessizce geçer).
+export async function revokeDrivePublicLink(fileId: string): Promise<void> {
+  try {
+    await driveFetch(
+      `https://www.googleapis.com/drive/v3/files/${fileId}/permissions/anyoneWithLink`,
+      { method: "DELETE" }
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/404|not ?found/i.test(msg)) throw err;
+  }
+}
+
 export async function deleteDriveFile(fileId: string): Promise<void> {
   await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
     method: "DELETE",

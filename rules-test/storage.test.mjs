@@ -70,6 +70,26 @@ test("ofis üyesi DWG ve DXF çizim yükleyebilir", async () => {
   await assertSucceeds(storage.ref(docPath("o1", "aplikasyon.dxf")).put(PDF, { contentType: "application/dxf" }));
 });
 
+test("ofis üyesi Word, Excel ve ZIP evrak yükleyebilir", async () => {
+  const storage = storageAs("emp");
+  await assertSucceeds(storage.ref(docPath("o1", "sozlesme.docx")).put(PDF, {
+    contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  }));
+  await assertSucceeds(storage.ref(docPath("o1", "metraj.xlsx")).put(PDF, {
+    contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  }));
+  await assertSucceeds(storage.ref(docPath("o1", "paket.zip")).put(PDF, { contentType: "application/zip" }));
+});
+
+test("vekaletname: ofis üyesi yükler ve okur, başka ofis erişemez", async () => {
+  const path = "offices/o1/contacts/c1/vekaletname.pdf";
+  await assertSucceeds(storageAs("emp").ref(path).put(PDF, { contentType: "application/pdf" }));
+  await assertSucceeds(storageAs("emp").ref(path).getMetadata());
+  await assertFails(storageAs("other").ref(path).getMetadata());
+  await assertFails(storageAs("other").ref("offices/o1/contacts/c1/b.pdf").put(PDF, { contentType: "application/pdf" }));
+  await assertFails(storageAs("emp").ref("offices/o1/contacts/c1/x.html").put(PDF, { contentType: "text/html" }));
+});
+
 test("AÇIK: izin verilmeyen evrak türü yüklenemez", async () => {
   await assertFails(storageAs("emp").ref(docPath("o1", "x.html")).put(PDF, { contentType: "text/html" }));
 });
@@ -96,7 +116,8 @@ test("AÇIK: giriş yapmamış kullanıcı erişemez", async () => {
 test("AÇIK: izin verilmeyen dosya türü yüklenemez", async () => {
   const storage = storageAs("emp");
   await assertFails(storage.ref(docPath("o1", "x.html")).put(PDF, { contentType: "text/html" }));
-  await assertFails(storage.ref(docPath("o1", "x.zip")).put(PDF, { contentType: "application/zip" }));
+  await assertFails(storage.ref(docPath("o1", "x.exe")).put(PDF, { contentType: "application/x-msdownload" }));
+  await assertFails(storage.ref(docPath("o1", "x.svg")).put(PDF, { contentType: "text/xml" }));
 });
 
 test("AÇIK: yüklenmiş evrakın üzerine yazılamaz", async () => {

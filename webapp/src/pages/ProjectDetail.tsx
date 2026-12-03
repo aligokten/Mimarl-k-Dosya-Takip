@@ -5,16 +5,18 @@ import { format, formatDistanceToNow } from "date-fns";
 import { tr } from "date-fns/locale";
 import {
   addActivity,
+  addProjectNote,
   deleteProject,
+  deleteProjectNote,
   disableProjectShare,
   enableProjectShare,
   loadActivities,
   openStorageDocument,
   patchProject,
   uid,
+  uploadProjectDocument,
   useApp,
 } from "../data";
-import { uploadSharedPdf, useDrive } from "../drive";
 import {
   DOCUMENT_KIND_LABELS,
   PROFESSIONAL_ROLE_LABELS,
@@ -832,7 +834,6 @@ function ServicesTab({ project }: { project: Project }) {
 
 function DocumentsTab({ project }: { project: Project }) {
   const db = useApp();
-  const drive = useDrive();
   const [kind, setKind] = useState<DocumentKind>("DIJITAL");
   const [uploading, setUploading] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
@@ -866,29 +867,33 @@ function DocumentsTab({ project }: { project: Project }) {
           let name = str(formData, "name");
           if (!name && file) name = file.name;
           if (!name) return;
-          let url = kind === "FIZIKSEL" ? undefined : str(formData, "url");
-          let previewUrl: string | undefined;
+          const url = kind === "FIZIKSEL" ? undefined : str(formData, "url");
           const physicalLocation =
             kind === "DIJITAL" ? undefined : str(formData, "physicalLocation");
           const projectServiceId = str(formData, "projectServiceId");
 
           if (kind !== "FIZIKSEL" && file) {
+            // Dosya ofisin Storage alanına yüklenir (Drive'da herkese açık
+            // bağlantı oluşturulmaz); kayıt ve hareket sunucuda yazılır.
             setUploading(true);
             try {
-              // "Bağlantıya sahip herkes görüntüleyebilir" izniyle yüklenir;
-              // böylece ekip üyeleri dosyayı kimin yüklediğine bakılmaksızın
-              // uygulama içi önizlemede (Mevzuat'taki gibi) açabilir.
-              const uploaded = await uploadSharedPdf(file, project.name);
-              url = uploaded.webViewLink ?? url;
-              previewUrl = uploaded.previewUrl;
+              await uploadProjectDocument(project.id, file, name, {
+                projectServiceId,
+                kind,
+                physicalLocation,
+              });
             } catch (err) {
               window.alert(
                 err instanceof Error ? err.message : "Dosya yüklenemedi."
               );
-              setUploading(false);
               return;
+            } finally {
+              setUploading(false);
             }
-            setUploading(false);
+            form.reset();
+            setKind("DIJITAL");
+            setScannedFile(null);
+            return;
           }
 
           const newDoc: ProjectDocument = {
@@ -896,7 +901,6 @@ function DocumentsTab({ project }: { project: Project }) {
             name: name!,
             kind,
             url,
-            previewUrl,
             physicalLocation,
             projectServiceId,
             createdAt: new Date().toISOString(),
@@ -957,7 +961,7 @@ function DocumentsTab({ project }: { project: Project }) {
             onChange={(e) => setKind(e.target.value as DocumentKind)}
             className={`${inputCls} sm:w-64`}
           >
-            <option value="DIJITAL">Dijital (Drive linki)</option>
+            <option value="DIJITAL">Dijital</option>
             <option value="FIZIKSEL">Fiziksel (basılı arşiv)</option>
             <option value="IKISI_DE">Dijital + Fiziksel</option>
           </select>
@@ -965,10 +969,10 @@ function DocumentsTab({ project }: { project: Project }) {
 
         {kind !== "FIZIKSEL" && (
           <div className="space-y-3">
-            {drive.connected ? (
+            {(
               <div>
                 <label className={smallLabelCls}>
-                  Dosya (Drive&apos;a otomatik yüklenir)
+                  Dosya (PDF, görsel, DWG/DXF, Word, Excel, ZIP — en fazla 25 MB)
                 </label>
                 <input
                   type="file"
@@ -976,8 +980,8 @@ function DocumentsTab({ project }: { project: Project }) {
                   className="mt-1 text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-slate-200 dark:text-slate-300 dark:file:bg-slate-700 dark:file:text-slate-200"
                 />
                 <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
-                  Dosya, Drive&apos;daki &quot;{project.name}&quot; klasörüne
-                  yüklenir. Evrak adı boşsa dosya adı kullanılır.
+                  Dosyayı yalnızca ofis üyeleri açabilir. Evrak adı boşsa dosya
+                  adı kullanılır.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
@@ -1002,12 +1006,6 @@ function DocumentsTab({ project }: { project: Project }) {
                   )}
                 </div>
               </div>
-            ) : (
-              <p className="text-xs text-slate-400 dark:text-slate-500">
-                Dosyayı uygulama içinden yüklemek için Ayarlar &gt; Google
-                Drive&apos;dan bağlanın; ya da aşağıya hazır bir link
-                yapıştırın.
-              </p>
             )}
             <div>
               <label className={smallLabelCls}>
@@ -1408,23 +1406,12 @@ function NotesTab({ project }: { project: Project }) {
           const form = e.currentTarget;
           const text = str(new FormData(form), "note");
           if (!text) return;
-          const newNote = {
-            id: uid(),
-            text,
-            authorUid: me.uid,
-            authorName: me.displayName,
-            createdAt: new Date().toISOString(),
-          };
-          await patchProject(
-            project.id,
-            { noteList: [...(project.noteList ?? []), newNote] },
-            {
-              type: "NOT_EKLENDI",
-              text: "Projeye not eklendi",
-              notify: true,
-            }
-          );
-          form.reset();
+          try {
+            await addProjectNote(project.id, text);
+            form.reset();
+          } catch (err) {
+            window.alert(err instanceof Error ? err.message : "Not eklenemedi.");
+          }
         }}
         className={`${cardCls} p-5`}
       >
@@ -1463,14 +1450,12 @@ function NotesTab({ project }: { project: Project }) {
                       locale: tr,
                     })}
                   </span>
-                  {note.authorUid === me.uid && (
+                  {(note.authorUid === me.uid || me.role === "ADMIN") && (
                     <button
                       onClick={() =>
-                        patchProject(project.id, {
-                          noteList: (project.noteList ?? []).filter(
-                            (n) => n.id !== note.id
-                          ),
-                        })
+                        deleteProjectNote(project.id, note.id).catch((err) =>
+                          window.alert(err instanceof Error ? err.message : "Not silinemedi.")
+                        )
                       }
                       className="text-[11px] font-medium text-red-500 hover:underline"
                     >

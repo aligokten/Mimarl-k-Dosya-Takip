@@ -49,13 +49,25 @@ service firebase.storage {
         firestore.get(/databases/(default)/documents/offices/$(officeId)/members/$(request.auth.uid)).data.get('role', '') == 'ADMIN';
     }
 
-    // Proje evrakı: PDF, görsel veya CAD çizimi (DWG/DXF), en fazla 25 MB.
-    // functions/index.js içindeki isAllowedDocumentType ile aynı tutulmalı.
+    // Proje evrakı: PDF, görsel, CAD çizimi (DWG/DXF), Word, Excel ya da ZIP;
+    // en fazla 25 MB. functions/index.js isAllowedDocumentType ve
+    // webapp/src/data.ts OFFICE_FILE_TYPES ile aynı tutulmalı.
     function isAllowedDocument() {
       return request.resource.size < 25 * 1024 * 1024 &&
-        (request.resource.contentType == 'application/pdf' ||
-         request.resource.contentType.matches('image/.*') ||
-         request.resource.contentType in ['application/acad', 'application/dxf']);
+        (isPdfOrImage() ||
+         request.resource.contentType in [
+           'application/acad', 'application/dxf',
+           'application/msword',
+           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+           'application/vnd.ms-excel',
+           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+           'application/zip'
+         ]);
+    }
+
+    function isPdfOrImage() {
+      return request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType.matches('image/.*');
     }
 
     // Proje evrakları: offices/{officeId}/projects/{projectId}/documents/{dosya}
@@ -66,6 +78,15 @@ service firebase.storage {
     match /offices/{officeId}/projects/{projectId}/documents/{fileName} {
       allow read, delete: if hasOfficeAccess(officeId);
       allow create: if resource == null && hasOfficeAccess(officeId) && isAllowedDocument();
+      allow update: if false;
+    }
+
+    // Kişi vekaletnamesi: offices/{officeId}/contacts/{contactId}/{dosya}
+    // Ofis üyeleri okur ve yükler (PDF ya da görsel, en fazla 25 MB).
+    match /offices/{officeId}/contacts/{contactId}/{fileName} {
+      allow read, delete: if hasOfficeAccess(officeId);
+      allow create: if resource == null && hasOfficeAccess(officeId) &&
+        request.resource.size < 25 * 1024 * 1024 && isPdfOrImage();
       allow update: if false;
     }
 

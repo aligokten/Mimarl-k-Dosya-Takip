@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   deleteContact,
+  openStorageDocument,
   patchProject,
   updateContact,
+  uploadPoaFile,
   useApp,
 } from "../data";
-import { uploadSharedPdf, useDrive } from "../drive";
 import {
   cardCls,
   friendlyFirestoreError,
@@ -25,15 +26,12 @@ function PoaUpload({
   contactId: string;
   contactName: string;
 }) {
-  const drive = useDrive();
   const [uploading, setUploading] = useState(false);
-
-  if (!drive.connected) return null;
 
   return (
     <div className={`${cardCls} p-6`}>
       <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-        Taranmış Vekaletnameyi Drive&apos;a Yükle
+        Taranmış Vekaletnameyi Yükle
       </h2>
       <form
         onSubmit={async (e) => {
@@ -43,12 +41,10 @@ function PoaUpload({
           if (!(file instanceof File) || file.size === 0) return;
           setUploading(true);
           try {
-            // "Bağlantıya sahip herkes görüntüleyebilir" izniyle yüklenir;
-            // böylece ofis içi önizleme (iframe) diğer üyeler için de çalışır.
-            const uploaded = await uploadSharedPdf(file, "Vekaletnameler");
-            await updateContact(contactId, { poaUrl: uploaded.webViewLink });
+            // Ofisin Storage alanına yüklenir; yalnızca ofis üyeleri açabilir.
+            await uploadPoaFile(contactId, file);
             form.reset();
-            window.alert("Vekaletname Drive'a yüklendi ve kayda bağlandı.");
+            window.alert("Vekaletname yüklendi ve kayda bağlandı.");
           } catch (err) {
             window.alert(
               err instanceof Error ? err.message : "Dosya yüklenemedi."
@@ -61,12 +57,13 @@ function PoaUpload({
       >
         <div className="flex-1">
           <label className={smallLabelCls}>
-            Dosya (Drive&apos;daki &quot;Vekaletnameler&quot; klasörüne,{" "}
-            {contactName} adına yüklenir)
+            Dosya (PDF ya da görsel, {contactName} kaydına bağlanır; yalnızca
+            ofis üyeleri açabilir)
           </label>
           <input
             type="file"
             name="file"
+            accept="application/pdf,image/*"
             required
             className="mt-1 text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 dark:file:bg-slate-700 dark:file:text-slate-200 file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-slate-200 dark:text-slate-300"
           />
@@ -76,7 +73,7 @@ function PoaUpload({
           disabled={uploading}
           className={`${secondaryBtnCls} disabled:opacity-60`}
         >
-          {uploading ? "Yükleniyor..." : "Drive'a Yükle"}
+          {uploading ? "Yükleniyor..." : "Yükle"}
         </button>
       </form>
     </div>
@@ -130,7 +127,19 @@ export default function ContactDetail() {
               </span>
             ))}
           </div>
-          {contact.poaUrl && (
+          {contact.poaStoragePath ? (
+            <button
+              type="button"
+              onClick={() =>
+                openStorageDocument(contact.poaStoragePath!).catch(() =>
+                  window.alert("Vekaletname açılamadı.")
+                )
+              }
+              className="mt-1 inline-block text-xs text-blue-600 hover:underline dark:text-blue-400"
+            >
+              Taranmış vekaletnameyi görüntüle
+            </button>
+          ) : contact.poaUrl && (
             <a
               href={contact.poaUrl}
               target="_blank"
@@ -174,7 +183,7 @@ export default function ContactDetail() {
 
       <div className={`${cardCls} p-6`}>
         <ContactForm
-          key={contact.poaUrl ?? "none"}
+          key={contact.poaStoragePath ?? contact.poaUrl ?? "none"}
           initialValues={contact}
           submitLabel="Değişiklikleri Kaydet"
           saving={saving}
