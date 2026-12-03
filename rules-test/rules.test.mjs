@@ -123,7 +123,7 @@ test("davetli (doğrulanmış e-posta) kendi davetini okur ve kabul sonrası sil
 
 test("ofis yöneticisi çalışan daveti oluşturur", async () => {
   const db = as("owner", "owner@x.com");
-  await assertSucceeds(setDoc(doc(db, "offices/o1/invites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF", tempPassword: "abc123" }));
+  await assertSucceeds(setDoc(doc(db, "offices/o1/invites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF" }));
   await assertSucceeds(setDoc(doc(db, "employeeInvites/yeni@x.com"), { email: "yeni@x.com", role: "STAFF", officeId: "o1" }));
 });
 
@@ -316,7 +316,8 @@ test("AÇIK (M3): başka ofisin takip kaydı değiştirilemez veya silinemez", a
   const db = as("att", "att@x.com");
   await assertFails(setDoc(doc(db, "publicShares/tok1"), { officeId: "o2", projectName: "Sahte" }));
   await assertFails(deleteDoc(doc(db, "publicShares/tok1")));
-  await assertSucceeds(updateDoc(doc(as("emp", "emp@x.com"), "publicShares/tok1"), { projectName: "Proje 1 (güncel)" }));
+  // D4: takip kopyasını üye de doğrudan yazamaz (yalnızca sunucu).
+  await assertFails(updateDoc(doc(as("emp", "emp@x.com"), "publicShares/tok1"), { projectName: "Proje 1 (güncel)" }));
 });
 
 test("AÇIK (M4): üye başka üyenin kaydını, kendi kotasını ve kayıt tarihini değiştiremez", async () => {
@@ -531,4 +532,24 @@ test("AÇIK (D1): sağlık raporu yalnızca talep edenin Storage alanına bağla
   await assertSucceeds(updateDoc(doc(emp, "offices/o1/leaveRequests/r3"), {
     reportStoragePath: "offices/o1/leave/emp/r.pdf", reportFileUrl: deleteField(), reportPreviewUrl: deleteField(),
   }));
+});
+
+test("AÇIK (D3): davete istemciden geçici şifre yazılamaz", async () => {
+  const db = as("owner", "owner@x.com");
+  await assertFails(setDoc(doc(db, "offices/o1/invites/a@x.com"), { email: "a@x.com", role: "STAFF", tempPassword: "abc123" }));
+  await assertFails(setDoc(doc(db, "offices/o1/invites/b@x.com"), { email: "b@x.com", role: "STAFF", tempPasswordHash: "scrypt$x$y" }));
+  await assertFails(setDoc(doc(db, "employeeInvites/c@x.com"), { email: "c@x.com", officeId: "o1", tempPassword: "abc123" }));
+  await assertFails(updateDoc(doc(db, "offices/o1/invites/new@x.com"), { tempPassword: "abc123" }));
+});
+
+test("AÇIK (D4): takip sayfası ve bağlantısı istemciden oluşturulamaz", async () => {
+  const emp = as("emp", "emp@x.com");
+  const owner = as("owner", "owner@x.com");
+  await assertFails(setDoc(doc(emp, "publicShares/yeni"), { officeId: "o1", projectName: "IBAN: TR00..." }));
+  await assertFails(setDoc(doc(owner, "publicShares/yeni2"), { officeId: "o1", projectName: "Sahte" }));
+  await assertFails(deleteDoc(doc(owner, "publicShares/tok1")));
+  await assertFails(updateDoc(doc(emp, "offices/o1/projects/p1"), { shareToken: "abc", shareEnabled: true }));
+  await assertFails(updateDoc(doc(owner, "offices/o1/projects/p1"), { shareEnabled: true }));
+  await assertFails(setDoc(doc(emp, "offices/o1/projects/p5"), { name: "Yeni", shareEnabled: true, shareToken: "abc" }));
+  await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p6"), { name: "Yeni", shareEnabled: false }));
 });

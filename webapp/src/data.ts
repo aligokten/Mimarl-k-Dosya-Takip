@@ -1314,82 +1314,41 @@ export async function changeMyPassword(newPassword: string) {
 
 // ---- Davet (yönetici e-posta ile çalışan ekler) ----
 
+// Geçici şifre sunucuda (createEmployeeInvite) güvenli rastgele üretilir ve
+// yalnızca özeti (scrypt) saklanır; şifre bu yanıtta bir kez gösterilir.
 export async function createInvite(
   emailRaw: string,
-  tempPassword: string,
   role: MemberRole,
   displayName?: string
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; tempPassword?: string }> {
   const email = emailRaw.trim().toLowerCase();
-
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { ok: false, message: "Geçerli bir e-posta girin." };
   }
-
-  if (tempPassword.trim().length < 6) {
-    return { ok: false, message: "Geçici şifre en az 6 karakter olmalı." };
-  }
-
-  const memberLimit = currentOfficeMemberLimit();
-  const activeCount = state.members.length + state.invites.length;
-  const alreadyMember = state.members.some(
-    (m) => m.email.toLowerCase() === email
-  );
-  const alreadyInvited = state.invites.some((i) => i.email === email);
-
-  if (!alreadyMember && !alreadyInvited && activeCount >= memberLimit) {
+  const officeId = currentOfficeId();
+  if (!officeId) return { ok: false, message: "Ofis bulunamadı." };
+  try {
+    const call = httpsCallable<
+      { officeId: string; email: string; role: MemberRole; displayName?: string },
+      { email: string; tempPassword: string }
+    >(functions(), "createEmployeeInvite");
+    const res = await call({
+      officeId,
+      email,
+      role,
+      ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+    });
+    return {
+      ok: true,
+      message: "Çalışan eklendi. Geçici şifreyi şimdi kopyalayıp iletin; bir daha gösterilmez.",
+      tempPassword: res.data.tempPassword,
+    };
+  } catch (err) {
     return {
       ok: false,
-      message: `Bu plan en fazla ${memberLimit} kullanıcıya izin verir. Yeni kullanıcı eklemek için önce bir üye/davet çıkarın veya planınızı yükseltin.`,
+      message: (err as { message?: string })?.message || "Davet oluşturulamadı.",
     };
   }
-
-  if (alreadyMember) {
-    return { ok: false, message: "Bu e-posta zaten üye." };
-  }
-
-  if (alreadyInvited) {
-    return { ok: false, message: "Bu e-posta için zaten bekleyen davet var." };
-  }
-
-  const officeId = currentOfficeId();
-  const createdAt = now();
-
-  const invite: Invite = {
-    email,
-    tempPassword: tempPassword.trim(),
-    role,
-    displayName: displayName?.trim() || undefined,
-    officeId: officeId || undefined,
-    officeName: officeId ? currentOfficeDisplayName() : undefined,
-    status: "PENDING",
-    createdAt,
-  };
-
-  if (officeId) {
-    const payload = stripUndefined(invite);
-
-    await setDoc(officeDoc("invites", email), payload);
-
-    // Genel davet dizininde geçici şifre tutulmaz: bu belgeyi davetli e-posta
-    // sahibi okuyabilir. Şifre yalnızca ofis içi davette (yöneticiler görür)
-    // durur ve sunucuda kontrol edilir.
-    const { tempPassword: _tempPassword, ...indexPayload } = payload;
-    void _tempPassword;
-    await setDoc(
-      doc(db(), "employeeInvites", email),
-      stripUndefined({
-        ...indexPayload,
-        officeId,
-        createdByUid: auth().currentUser?.uid,
-        createdByEmail: auth().currentUser?.email || undefined,
-      })
-    );
-  } else {
-    await setDoc(doc(db(), "invites", email), stripUndefined(invite));
-  }
-
-  return { ok: true, message: "Çalışan eklendi. Geçici şifreyi paylaşın." };
 }
 
 export async function deleteInvite(emailRaw: string) {
@@ -2038,8 +1997,7 @@ export async function patchProject(
     ...stripUndefined(patch),
     updatedAt: now(),
   });
-  // Müşteri takip linki açıksa, herkese açık takip kopyasını güncel tut.
-  void syncPublicShare(projectId, patch);
+  // Müşteri takip kopyası sunucuda (syncShareOnProjectWrite) güncellenir.
   if (activity) {
     await addActivity(projectId, activity.type, activity.text);
     if (activity.notify) {
@@ -2059,109 +2017,20 @@ export async function deleteProject(projectId: string) {
 
 // ---- Müşteri Takip Linki (girişsiz salt-okunur paylaşım) ----
 
-// Projeden yalnızca güvenli/özet alanları içeren public takip kopyası üretir.
-function buildPublicShare(
-  project: Project,
-  token: string,
-  officeId: string
-): PublicShare {
-  let total = 0;
-  let done = 0;
-  const services: PublicShare["services"] = project.services.map((s) => {
-    const st = state.serviceTypes.find((t) => t.id === s.serviceTypeId);
-    const stages = st?.stages ?? [];
-    const completed = new Set(s.completedStageIds ?? []);
-    if (stages.length > 0) {
-      total += stages.length;
-      done += stages.filter((x) => completed.has(x.id)).length;
-    } else {
-      total += 1;
-      if (s.status === "TAMAMLANDI") done += 1;
-    }
-    // Firestore iç içe undefined kabul etmez: targetDate yalnızca varsa
-    // eklenir.
-    return {
-      serviceName: st?.name ?? "Hizmet",
-      status: s.status,
-      ...(s.targetDate ? { targetDate: s.targetDate } : {}),
-      stages: stages.map((x) => ({ name: x.name, done: completed.has(x.id) })),
-    };
-  });
-  const percent =
-    total > 0
-      ? Math.round((done / total) * 100)
-      : project.status === "TAMAMLANDI"
-        ? 100
-        : 0;
-  return {
-    token,
-    officeId,
-    projectId: project.id,
-    officeName: currentOfficeDisplayName(),
-    projectName: project.name,
-    status: project.status,
-    province: project.province,
-    district: project.district,
-    neighborhood: project.neighborhood,
-    ada: project.ada,
-    parsel: project.parsel,
-    percent,
-    services,
-    updatedAt: now(),
-  };
-}
-
-// Paylaşım açıksa herkese açık takip kopyasını yeniden yazar (sessizdir —
-// hata olsa da ofisin normal akışını bozmaz).
-async function syncPublicShare(projectId: string, patch?: Partial<Project>) {
-  const base = state.projects.find((p) => p.id === projectId);
-  const project = { ...(base ?? {}), ...(patch ?? {}) } as Project;
-  if (!project.shareEnabled || !project.shareToken || !project.id) return;
-  const officeId = currentOfficeId();
-  if (!officeId) return;
-  try {
-    await setDoc(
-      doc(db(), "publicShares", project.shareToken),
-      stripUndefined(buildPublicShare(project, project.shareToken, officeId))
-    );
-  } catch (err) {
-    console.error("Takip kopyası güncellenemedi:", err);
-  }
-}
-
-// Bir proje için takip linkini açar; token yoksa üretir. Döndürülen token ile
-// link oluşturulur. publicShares yazımı Firestore kuralı gerektirir.
+// Müşteri takip bağlantısı sunucuda açılır/kapanır (projectAction setShare);
+// herkese açık kopyayı (publicShares) yalnızca sunucu yazar.
 export async function enableProjectShare(projectId: string): Promise<string> {
-  const project = state.projects.find((p) => p.id === projectId);
-  if (!project) throw new Error("Proje bulunamadı.");
-  const token = project.shareToken || uid().replace(/-/g, "");
-  const officeId = currentOfficeId();
-  if (!officeId) throw new Error("Ofis bulunamadı.");
-  // Önce public kopyayı yaz (kural sorunu varsa burada anlaşılır hata verir),
-  // sonra projede paylaşımı işaretle.
-  await setDoc(
-    doc(db(), "publicShares", token),
-    stripUndefined(
-      buildPublicShare({ ...project, shareToken: token }, token, officeId)
-    )
+  const call = httpsCallable<Record<string, unknown>, { shareToken: string | null }>(
+    functions(),
+    "projectAction"
   );
-  await updateDoc(officeDoc("projects", projectId), {
-    shareToken: token,
-    shareEnabled: true,
-    updatedAt: now(),
-  });
-  return token;
+  const res = await call({ officeId: requireOfficeId(), action: "setShare", projectId, enabled: true });
+  if (!res.data.shareToken) throw new Error("Takip bağlantısı açılamadı.");
+  return res.data.shareToken;
 }
 
 export async function disableProjectShare(projectId: string): Promise<void> {
-  const project = state.projects.find((p) => p.id === projectId);
-  await updateDoc(officeDoc("projects", projectId), {
-    shareEnabled: false,
-    updatedAt: now(),
-  });
-  if (project?.shareToken) {
-    await deleteDoc(doc(db(), "publicShares", project.shareToken)).catch(() => {});
-  }
+  await projectActionCall({ action: "setShare", projectId, enabled: false });
 }
 
 // Girişsiz takip sayfasının okuduğu public kopyayı getirir (auth gerektirmez).

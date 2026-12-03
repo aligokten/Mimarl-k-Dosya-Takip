@@ -90,6 +90,19 @@ test("vekaletname: ofis üyesi yükler ve okur, başka ofis erişemez", async ()
   await assertFails(storageAs("emp").ref("offices/o1/contacts/c1/x.html").put(PDF, { contentType: "text/html" }));
 });
 
+test("AÇIK (D5): HTML/SVG gibi etkin içerik hiçbir yola yüklenemez", async () => {
+  const storage = storageAs("emp");
+  await assertFails(storage.ref("offices/o1/chat/a.html").put(PDF, { contentType: "text/html" }));
+  await assertFails(storage.ref("offices/o1/chat/a.svg").put(PDF, { contentType: "image/svg+xml" }));
+  await assertFails(storage.ref("offices/o1/chat/a.js").put(PDF, { contentType: "application/javascript" }));
+  await assertFails(storage.ref(docPath("o1", "a.svg")).put(PDF, { contentType: "image/svg+xml" }));
+  await assertFails(storage.ref("offices/o1/contacts/c1/a.svg").put(PDF, { contentType: "image/svg+xml" }));
+  await assertSucceeds(storage.ref("offices/o1/chat/plan.dwg").put(PDF, { contentType: "application/octet-stream" }));
+  await assertSucceeds(storage.ref("offices/o1/chat/rapor.docx").put(PDF, {
+    contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  }));
+});
+
 test("AÇIK: izin verilmeyen evrak türü yüklenemez", async () => {
   await assertFails(storageAs("emp").ref(docPath("o1", "x.html")).put(PDF, { contentType: "text/html" }));
 });

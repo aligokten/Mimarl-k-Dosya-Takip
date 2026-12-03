@@ -1,7 +1,7 @@
 const { onRequest, onCall, HttpsError } = require("firebase-functions/v2/https");
 const crypto = require("crypto");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
@@ -1109,6 +1109,43 @@ async function afterProjectChange({ officeRef, officeId, office, who, project, t
 
   await syncPublicShare({ officeRef, officeId, office, project });
 }
+
+// Müşteri takip kopyası (publicShares) yalnızca sunucuda yazılır. Proje
+// hangi yoldan değişirse değişsin (web, uygulama, fonksiyon) kopya burada
+// güncellenir; takip kapatılır ya da proje silinirse kopya silinir.
+const SHARE_TOKEN_RE = /^[a-f0-9]{32}$/;
+
+exports.syncShareOnProjectWrite = onDocumentWritten(
+  { document: "offices/{officeId}/projects/{projectId}", region: "europe-west1" },
+  async (event) => {
+    const { officeId, projectId } = event.params;
+    const before = event.data && event.data.before.exists ? event.data.before.data() : null;
+    const after = event.data && event.data.after.exists ? event.data.after.data() : null;
+
+    const removeShare = async (token) => {
+      if (typeof token !== "string" || !token) return;
+      const ref = db.collection("publicShares").doc(token);
+      const snap = await ref.get();
+      if (snap.exists && snap.get("officeId") === officeId && snap.get("projectId") === projectId) {
+        await ref.delete();
+      }
+    };
+
+    if (!after || !after.shareEnabled) {
+      if (before && before.shareToken) await removeShare(before.shareToken);
+      return;
+    }
+    // Belirteç projectAction setShare ile 128 bit rastgele üretilir; tahmin
+    // edilebilir kısa bir değer yazılmışsa kopya oluşturulmaz.
+    if (!SHARE_TOKEN_RE.test(String(after.shareToken || ""))) return;
+    if (before && before.shareToken && before.shareToken !== after.shareToken) {
+      await removeShare(before.shareToken);
+    }
+    const officeRef = db.collection("offices").doc(officeId);
+    const office = (await officeRef.get()).data() || {};
+    await syncPublicShare({ officeRef, officeId, office, project: { ...after, id: projectId } });
+  }
+);
 
 exports.setProjectStage = onCall(PROJECT_REGION, async (request) => {
   const data = request.data || {};

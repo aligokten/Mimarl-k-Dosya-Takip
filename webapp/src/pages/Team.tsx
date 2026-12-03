@@ -44,14 +44,6 @@ function safeCreatedAt(value: unknown): string {
   return safeText(value);
 }
 
-function randomPassword(): string {
-  // Okunaklı, 8 karakterlik geçici şifre.
-  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
-  let out = "";
-  for (let i = 0; i < 8; i++)
-    out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
-}
 
 function officeMemberLimit(office: unknown): number {
   const value = Number((office as { maxMembers?: number } | null)?.maxMembers);
@@ -156,9 +148,11 @@ export default function Team() {
                     {inv.email}
                   </p>
                 </div>
-                <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs text-slate-700 dark:bg-zinc-700 dark:text-slate-200">
-                  Geçici şifre: {inv.tempPassword}
-                </span>
+                {inv.tempPassword && (
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs text-slate-700 dark:bg-zinc-700 dark:text-slate-200">
+                    Geçici şifre: {inv.tempPassword}
+                  </span>
+                )}
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 dark:bg-zinc-700 dark:text-slate-300">
                   {MEMBER_ROLE_LABELS[inv.role]}
                 </span>
@@ -262,12 +256,11 @@ function AddEmployee({
 }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [tempPassword, setTempPassword] = useState(randomPassword());
   const [role, setRole] = useState<MemberRole>("STAFF");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(
-    null
-  );
+  const [result, setResult] = useState<
+    { ok: boolean; message: string; tempPassword?: string } | null
+  >(null);
 
   return (
     <section className={`${cardCls} p-6`}>
@@ -275,9 +268,10 @@ function AddEmployee({
         Çalışan Ekle
       </h2>
       <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-        Çalışanın <strong>Gmail adresini</strong> ve bir <strong>geçici
-        şifre</strong> girin. Bu bilgileri çalışana iletin; ilk girişte kendi
-        şifresini belirleyecek.
+        Çalışanın <strong>e-posta adresini</strong> girin. Geçici şifre
+        otomatik üretilir ve yalnızca bir kez gösterilir; çalışana iletin, ilk
+        girişte kendi şifresini belirleyecek. Google ile giren çalışan için
+        şifre gerekmez.
       </p>
       <p className="mt-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
         Plan kullanıcı limiti: {total}/{limit}
@@ -294,13 +288,12 @@ function AddEmployee({
           e.preventDefault();
           setBusy(true);
           setResult(null);
-          createInvite(email, tempPassword, role, name)
+          createInvite(email, role, name)
             .then((r) => {
               setResult(r);
               if (r.ok) {
                 setEmail("");
                 setName("");
-                setTempPassword(randomPassword());
               }
             })
             .finally(() => setBusy(false));
@@ -331,24 +324,6 @@ function AddEmployee({
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className={labelCls}>Geçici Şifre</label>
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                value={tempPassword}
-                onChange={(e) => setTempPassword(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200 dark:border-slate-600 dark:bg-zinc-800 dark:text-slate-100"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setTempPassword(randomPassword())}
-                className={secondaryBtnCls}
-              >
-                Yenile
-              </button>
-            </div>
-          </div>
-          <div>
             <label className={labelCls}>Rol</label>
             <select
               value={role}
@@ -371,6 +346,20 @@ function AddEmployee({
           >
             {result.message}
           </p>
+        )}
+        {result?.tempPassword && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-lg bg-slate-100 px-3 py-1.5 font-mono text-sm text-slate-800 dark:bg-zinc-700 dark:text-slate-100">
+              {result.tempPassword}
+            </span>
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(result.tempPassword!)}
+              className={secondaryBtnCls}
+            >
+              Kopyala
+            </button>
+          </div>
         )}
         <button
           type="submit"

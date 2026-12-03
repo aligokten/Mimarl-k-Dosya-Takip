@@ -188,6 +188,12 @@ service cloud.firestore {
         request.resource.data.text.size() <= 1000;
     }
 
+    // Davet belgesine istemci geçici şifre ya da özetini yazamaz.
+    function noInviteSecret() {
+      return !('tempPassword' in request.resource.data) &&
+        !('tempPasswordHash' in request.resource.data);
+    }
+
     function isOfficeOwner(officeId) {
       return signedIn() &&
         exists(/databases/$(database)/documents/offices/$(officeId)) &&
@@ -283,14 +289,19 @@ service cloud.firestore {
       allow get: if isPlatformAdmin() ||
         (verifiedEmail() && request.auth.token.email == email);
       allow list: if isPlatformAdmin();
-      // Davet yalnızca ofis yöneticisince oluşturulur.
+      // Davet yalnızca ofis yöneticisince oluşturulur; geçici şifre (düz ya da
+      // özet) istemciden yazılamaz, şifreli davet createEmployeeInvite ile açılır.
       allow create: if isPlatformAdmin() ||
-        isOfficeAdmin(request.resource.data.officeId);
+        (
+          isOfficeAdmin(request.resource.data.officeId) &&
+          noInviteSecret()
+        );
       // Davet başka bir ofise taşınamaz; yalnızca sahibi ofisin yöneticisi değiştirir.
       allow update: if isPlatformAdmin() ||
         (
           isOfficeAdmin(resource.data.officeId) &&
-          request.resource.data.officeId == resource.data.officeId
+          request.resource.data.officeId == resource.data.officeId &&
+          noInviteSecret()
         );
       allow delete: if isPlatformAdmin() ||
         (verifiedEmail() && request.auth.token.email == email) ||
@@ -326,19 +337,11 @@ service cloud.firestore {
     }
 
    match /publicShares/{token} {
-      // Yalnızca token ile tek kayıt okunabilir; listeleme kapalı.
- 			allow get: if true;
-      allow create: if isPlatformAdmin() ||
-        hasOfficeAccess(request.resource.data.officeId);
-      // Takip kaydı yalnızca sahibi ofis tarafından değiştirilir; ofisi değişmez.
-      allow update: if isPlatformAdmin() ||
-        (
-          hasOfficeAccess(resource.data.officeId) &&
-          request.resource.data.officeId == resource.data.officeId
-        );
-      allow delete: if isPlatformAdmin() ||
-        hasOfficeAccess(resource.data.officeId);
-}
+      // Yalnızca token ile tek kayıt okunabilir; listeleme kapalı. Kopyayı
+      // yalnızca sunucu (syncShareOnProjectWrite / projectAction) yazar.
+      allow get: if true;
+      allow create, update, delete: if isPlatformAdmin();
+    }
 
    match /offices/{officeId} {
       allow read: if hasOfficeMembership(officeId) || isPlatformAdmin();
@@ -423,7 +426,8 @@ service cloud.firestore {
           );
         // Davet yalnızca ofis yöneticisince oluşturulur/değiştirilir;
         // davetli (doğrulanmış e-postayla) kendi davetini kabul ederken siler.
-        allow create, update: if isOfficeAdmin(officeId) || isPlatformAdmin();
+        allow create, update: if isPlatformAdmin() ||
+          (isOfficeAdmin(officeId) && noInviteSecret());
         allow delete: if isOfficeAdmin(officeId) ||
           isPlatformAdmin() ||
           (
@@ -549,16 +553,20 @@ service cloud.firestore {
       // düzenleyebilir.
       match /projects/{projectId} {
         allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        // Takip bağlantısı (shareToken/shareEnabled) projectAction setShare ile
+        // sunucuda açılıp kapanır.
         allow create: if isPlatformAdmin() ||
           (
             hasOfficeAccess(officeId) &&
-            request.resource.data.get('noteList', []).size() == 0
+            request.resource.data.get('noteList', []).size() == 0 &&
+            !('shareToken' in request.resource.data) &&
+            request.resource.data.get('shareEnabled', false) == false
           );
         allow update: if isPlatformAdmin() ||
-          isOfficeAdmin(officeId) ||
           (
             hasOfficeAccess(officeId) &&
-            !changesAny(['noteList'])
+            !changesAny(['shareToken', 'shareEnabled']) &&
+            (isOfficeAdmin(officeId) || !changesAny(['noteList']))
           );
         allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
 
