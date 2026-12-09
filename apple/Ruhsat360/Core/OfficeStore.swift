@@ -20,6 +20,8 @@ final class OfficeStore {
     private(set) var invites: [PendingInvite] = []
     private(set) var isAdmin = false
     @ObservationIgnored private var uid: String?
+    @ObservationIgnored private var officeName = ""
+    @ObservationIgnored private var widgetSyncTask: Task<Void, Never>?
     private(set) var activity: [OfficeActivity] = []
     private(set) var professionals: [Professional] = []
     private(set) var mevzuat: [MevzuatDoc] = []
@@ -35,10 +37,68 @@ final class OfficeStore {
 
     var unreadCount: Int { notifications.filter { !$0.read }.count }
 
-    func start(officeId: String, uid: String, isAdmin: Bool = false) {
+    // MARK: - Ana ekran widget'ı
+
+    /// Veri değiştikçe widget özetini yazar; art arda gelen anlık
+    /// güncellemeler tek yazıma toplanır.
+    private func scheduleWidgetSync() {
+        widgetSyncTask?.cancel()
+        widgetSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled, self.officeId != nil else { return }
+            WidgetSync.write(self.widgetSnapshot())
+        }
+    }
+
+    func widgetSnapshot() -> WidgetSnapshot {
+        let notices = notifications.prefix(6).map { item in
+            WidgetSnapshot.Notice(
+                id: item.id,
+                title: item.projectName ?? item.title,
+                text: item.text,
+                at: DateText.parse(item.at),
+                read: item.read
+            )
+        }
+        // Devam eden hizmet hedefleri + 60 gün içinde biten evrak/vekaletnameler
+        // (ana sayfadaki "Yaklaşan İşler" ve "Süresi Yaklaşanlar").
+        let dues = datedItems
+            .filter { $0.kind == .serviceTarget || (DateText.daysUntil($0.dayKey) ?? 999) <= 60 }
+            .prefix(10)
+            .map { item in
+                WidgetSnapshot.Due(
+                    id: item.id,
+                    kind: {
+                        switch item.kind {
+                        case .serviceTarget: return .serviceTarget
+                        case .documentExpiry: return .documentExpiry
+                        case .poaExpiry: return .poaExpiry
+                        }
+                    }(),
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    projectId: item.projectId,
+                    dayKey: item.dayKey
+                )
+            }
+        let open = todos.filter { !$0.done }
+        return WidgetSnapshot(
+            signedIn: true,
+            officeName: officeName,
+            updatedAt: Date(),
+            unreadCount: unreadCount,
+            notices: Array(notices),
+            dues: Array(dues),
+            openTodoCount: open.count,
+            todos: open.prefix(5).map(\.text)
+        )
+    }
+
+    func start(officeId: String, uid: String, isAdmin: Bool = false, officeName: String = "") {
         guard self.officeId != officeId else { return }
-        stop()
+        stop(clearWidget: false)
         self.officeId = officeId
+        self.officeName = officeName
         self.uid = uid
         self.isAdmin = isAdmin
 
@@ -52,6 +112,7 @@ final class OfficeStore {
             Task { @MainActor in
                 guard let self, self.officeId == officeId else { return }
                 if let items { self.projects = items }
+                self.scheduleWidgetSync()
                 self.errorMessage = message
                 self.projectsLoaded = true
             }
@@ -66,6 +127,7 @@ final class OfficeStore {
             Task { @MainActor in
                 guard let self, self.officeId == officeId else { return }
                 self.serviceTypes = map
+                self.scheduleWidgetSync()
             }
         })
 
@@ -80,6 +142,7 @@ final class OfficeStore {
                 Task { @MainActor in
                     guard let self, self.officeId == officeId else { return }
                     self.notifications = list
+                    self.scheduleWidgetSync()
                     PushManager.shared.setBadge(list.filter { !$0.read }.count)
                 }
             })
@@ -93,6 +156,7 @@ final class OfficeStore {
             Task { @MainActor in
                 guard let self, self.officeId == officeId else { return }
                 self.contacts = map
+                self.scheduleWidgetSync()
             }
         })
 
@@ -136,6 +200,7 @@ final class OfficeStore {
             Task { @MainActor in
                 guard let self, self.officeId == officeId else { return }
                 self.todos = list
+                self.scheduleWidgetSync()
             }
         })
         listeners.append(office.collection("activity").order(by: "at", descending: true).limit(to: 30)
@@ -218,9 +283,14 @@ final class OfficeStore {
         })
     }
 
-    func stop() {
+    func stop(clearWidget: Bool = true) {
         listeners.forEach { $0.remove() }
         listeners = []
+        widgetSyncTask?.cancel()
+        widgetSyncTask = nil
+        officeName = ""
+        // Çıkışta ya da ofis pasifleşince widget eski veriyi göstermesin.
+        if clearWidget { WidgetSync.signOut() }
         officeId = nil
         projects = []
         serviceTypes = [:]

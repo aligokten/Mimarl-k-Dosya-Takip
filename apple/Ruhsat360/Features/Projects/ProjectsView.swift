@@ -54,6 +54,19 @@ struct ProjectsView: View {
         }
     }
 
+    private func openPendingProject() {
+        guard let id = DeepLinkRouter.shared.pendingProject else { return }
+        // Uygulama soğuk açıldıysa liste yüklenince yeniden denenir.
+        guard store.project(id: id) != nil else {
+            if store.projectsLoaded { DeepLinkRouter.shared.clearProject() }
+            return
+        }
+        DeepLinkRouter.shared.clearProject()
+        filter = .all
+        search = ""
+        selection = id
+    }
+
     var body: some View {
         MasterDetailLayout(masterMin: 320, masterIdeal: 380, masterMax: 460) {
             List(selection: ListSelection.binding($selection)) {
@@ -117,6 +130,12 @@ struct ProjectsView: View {
                     Button("Hesap", systemImage: "person.crop.circle", action: onShowAccount)
                 }
             }
+            // Widget'taki yaklaşan işe dokununca proje açılır.
+            .onAppear(perform: openPendingProject)
+            .onReceive(NotificationCenter.default.publisher(for: DeepLinkRouter.openProject)) { _ in
+                openPendingProject()
+            }
+            .onChange(of: store.projectsLoaded) { openPendingProject() }
             .sheet(isPresented: $showNewProject) {
                 ProjectFormView(project: nil) { newId in
                     filter = .ongoing
