@@ -93,7 +93,7 @@ struct ProjectDetailView: View {
             }
         }
         .sheet(item: $editingDocument) { document in
-            DocumentEditSheet(document: document) { fields in
+            DocumentEditSheet(document: document, services: serviceOptions) { fields in
                 var payload = fields
                 payload["documentId"] = document.id
                 run("Evrak kaydedilemedi.") { _ = try await store.projectAction("updateDocument", projectId: project.id, payload, fallback: "Evrak kaydedilemedi.") }
@@ -169,15 +169,18 @@ struct ProjectDetailView: View {
                 errorMessage = "Dosya açılamadı: \(error.localizedDescription)"
             }
         }
-        .alert("Evrak adı", isPresented: Binding(
+        // Ad ve hizmet seçimi (web'deki evrak formu gibi).
+        .sheet(isPresented: Binding(
             get: { pendingUpload != nil },
             set: { if !$0 { pendingUpload = nil } }
         )) {
-            TextField("Evrak adı", text: $uploadName)
-            Button("Vazgeç", role: .cancel) { pendingUpload = nil }
-            Button("Yükle") { startUpload() }
-        } message: {
-            Text("Evrak projeye bu adla eklenecek.")
+            DocumentUploadSheet(
+                suggestedName: uploadName,
+                services: serviceOptions,
+                defaultServiceId: project.services.count == 1 ? project.services.first?.id : nil
+            ) { name, serviceId in
+                startUpload(name: name, serviceId: serviceId)
+            }
         }
         .alert(
             "İşlem tamamlanamadı",
@@ -329,9 +332,19 @@ struct ProjectDetailView: View {
         pendingUpload = upload
     }
 
-    private func startUpload() {
+    /// Projedeki hizmetler (evrak hizmet seçimi için).
+    private var serviceOptions: [(id: String, name: String)] {
+        project.services.map { ($0.id, store.serviceTypes[$0.serviceTypeId]?.name ?? "Hizmet") }
+    }
+
+    private func serviceName(_ id: String?) -> String? {
+        guard let id else { return nil }
+        return serviceOptions.first { $0.id == id }?.name
+    }
+
+    private func startUpload(name rawName: String, serviceId: String?) {
         guard let upload = pendingUpload else { return }
-        let name = uploadName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingUpload = nil
         guard !name.isEmpty else {
             errorMessage = "Evrak adı boş olamaz."
@@ -345,7 +358,8 @@ struct ProjectDetailView: View {
                     name: name,
                     data: upload.data,
                     fileExtension: upload.fileExtension,
-                    contentType: upload.contentType
+                    contentType: upload.contentType,
+                    projectServiceId: serviceId
                 )
             } catch {
                 errorMessage = error.localizedDescription
@@ -607,6 +621,9 @@ struct ProjectDetailView: View {
                         Text(document.name)
                         HStack(spacing: 6) {
                             Text(document.kindLabel)
+                            if let service = serviceName(document.projectServiceId) {
+                                Text("· \(service)")
+                            }
                             if let place = document.physicalLocation {
                                 Text("· \(place)")
                             }
@@ -893,18 +910,22 @@ struct ServiceDateSheet: View {
 struct DocumentEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     let document: ProjectDocument
+    let services: [(id: String, name: String)]
     let onSave: ([String: Any]) -> Void
 
     @State private var name: String
+    @State private var serviceId: String
     @State private var kind: String
     @State private var place: String
     @State private var hasExpiry: Bool
     @State private var expiry: Date
 
-    init(document: ProjectDocument, onSave: @escaping ([String: Any]) -> Void) {
+    init(document: ProjectDocument, services: [(id: String, name: String)], onSave: @escaping ([String: Any]) -> Void) {
         self.document = document
+        self.services = services
         self.onSave = onSave
         _name = State(initialValue: document.name)
+        _serviceId = State(initialValue: document.projectServiceId ?? "")
         _kind = State(initialValue: document.kind ?? "DIJITAL")
         _place = State(initialValue: document.physicalLocation ?? "")
         let parsed = DateText.parse(document.expiryDate)
@@ -918,6 +939,9 @@ struct DocumentEditSheet: View {
                 Group {
                     Section {
                         TextField("Evrak adı", text: $name)
+                        if !services.isEmpty {
+                            ServicePicker(services: services, selection: $serviceId)
+                        }
                         Picker("Tür", selection: $kind) {
                             Text("Dijital").tag("DIJITAL")
                             Text("Fiziksel").tag("FIZIKSEL")
@@ -955,6 +979,7 @@ struct DocumentEditSheet: View {
                         formatter.dateFormat = "yyyy-MM-dd"
                         onSave([
                             "name": name,
+                            "projectServiceId": serviceId,
                             "kind": kind,
                             "physicalLocation": kind == "DIJITAL" ? "" : place,
                             "expiryDate": hasExpiry ? formatter.string(from: expiry) : "",
@@ -967,6 +992,76 @@ struct DocumentEditSheet: View {
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 420)
+        #endif
+    }
+}
+
+/// Evrakın ait olduğu hizmet; "Genel" hizmete bağlı olmayan evraktır.
+struct ServicePicker: View {
+    let services: [(id: String, name: String)]
+    @Binding var selection: String
+
+    var body: some View {
+        Picker("Hizmet", selection: $selection) {
+            Text("Genel (hizmete bağlı değil)").tag("")
+            ForEach(services, id: \.id) { service in
+                Text(service.name).tag(service.id)
+            }
+        }
+    }
+}
+
+/// Yüklenecek evrakın adı ve hizmeti.
+struct DocumentUploadSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let services: [(id: String, name: String)]
+    let onUpload: (String, String?) -> Void
+
+    @State private var name: String
+    @State private var serviceId: String
+
+    init(suggestedName: String, services: [(id: String, name: String)], defaultServiceId: String?, onUpload: @escaping (String, String?) -> Void) {
+        self.services = services
+        self.onUpload = onUpload
+        _name = State(initialValue: suggestedName)
+        _serviceId = State(initialValue: defaultServiceId ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Evrak adı", text: $name)
+                    if !services.isEmpty {
+                        ServicePicker(services: services, selection: $serviceId)
+                    }
+                } footer: {
+                    Text(services.isEmpty
+                         ? "Evrak projeye bu adla eklenecek."
+                         : "Evrak seçilen hizmetin altında listelenir.")
+                }
+                .glassRow()
+            }
+            .formStyle(.grouped)
+            .brandBackground()
+            .navigationTitle("Evrak Yükle")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Yükle") {
+                        onUpload(name, serviceId.isEmpty ? nil : serviceId)
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 260)
         #endif
     }
 }

@@ -856,7 +856,8 @@ final class OfficeStore {
         name: String,
         data: Data,
         fileExtension: String,
-        contentType: String
+        contentType: String,
+        projectServiceId: String? = nil
     ) async throws {
         guard let officeId else { throw SignInError("Ofis bulunamadı.") }
         guard data.count < Self.maxDocumentBytes else {
@@ -875,14 +876,18 @@ final class OfficeStore {
         }
 
         do {
-            _ = try await functions.httpsCallable("addProjectDocument").call([
+            var payload: [String: Any] = [
                 "officeId": officeId,
                 "projectId": projectId,
                 "storagePath": path,
                 "name": name,
                 "contentType": contentType,
                 "size": data.count,
-            ])
+            ]
+            if let projectServiceId, !projectServiceId.isEmpty {
+                payload["projectServiceId"] = projectServiceId
+            }
+            _ = try await functions.httpsCallable("addProjectDocument").call(payload)
         } catch {
             // Kayıt oluşturulamadıysa yetim dosya bırakma.
             try? await reference.delete()

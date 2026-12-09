@@ -799,6 +799,14 @@ test("projectAction: evrak ayrıntıları ve silme", async () => {
   assert.equal(d.physicalLocation, "Arşiv 3");
   assert.equal(d.expiryDate, "2027-05-01");
   await expectCode(me.act("updateDocument", { documentId: "d1", kind: "KAGIT" }), "invalid-argument");
+
+  // Evrakın hizmeti: projede olan hizmet seçilir, boş değer genel yapar.
+  await me.act("updateDocument", { documentId: "d1", projectServiceId: "s1" });
+  assert.equal((await adminGet("offices/o1/projects/p1")).documents[0].projectServiceId, "s1");
+  await expectCode(me.act("updateDocument", { documentId: "d1", projectServiceId: "yok" }), "invalid-argument");
+  await me.act("updateDocument", { documentId: "d1", projectServiceId: "" });
+  assert.equal((await adminGet("offices/o1/projects/p1")).documents[0].projectServiceId, undefined);
+
   await me.act("deleteDocument", { documentId: "d1" });
   assert.equal((await adminGet("offices/o1/projects/p1")).documents.length, 0);
 });

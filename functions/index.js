@@ -2223,6 +2223,18 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
           if (isDateString(data.expiryDate)) next.expiryDate = data.expiryDate;
           else delete next.expiryDate;
         }
+        // Evrakın ait olduğu hizmet; boş değer "genel" (hizmete bağlı değil).
+        if ("projectServiceId" in data) {
+          const serviceId = cleanText(data.projectServiceId, 200);
+          if (serviceId) {
+            if (!(current.services || []).some((s) => s && s.id === serviceId)) {
+              throw new HttpsError("invalid-argument", "Hizmet bulunamadı.");
+            }
+            next.projectServiceId = serviceId;
+          } else {
+            delete next.projectServiceId;
+          }
+        }
         const list = [...documents];
         list[index] = next;
         patch = { documents: list };

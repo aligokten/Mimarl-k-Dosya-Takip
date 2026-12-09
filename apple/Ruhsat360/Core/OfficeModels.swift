@@ -232,10 +232,13 @@ struct ProjectDocument: Identifiable {
     let expiryDate: String?
     let contentType: String?
     let storagePath: String?
+    /// Evrakın ait olduğu proje hizmeti (web'deki "Hizmet" seçimi); nil = genel.
+    let projectServiceId: String?
 
     init(data: [String: Any]) {
         id = field(data, "id") ?? UUID().uuidString
         name = field(data, "name") ?? "Evrak"
+        projectServiceId = field(data, "projectServiceId")
         contentType = field(data, "contentType")
         storagePath = field(data, "storagePath")
         kind = field(data, "kind")
