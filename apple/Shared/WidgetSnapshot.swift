@@ -24,6 +24,8 @@ struct WidgetSnapshot: Codable, Equatable {
     }
 
     var signedIn: Bool
+    /// Bildirim uzantısı başka ofisin bildirimini işlemesin diye (eski özetlerde yok).
+    var officeId: String?
     var officeName: String
     var updatedAt: Date
     var unreadCount: Int
@@ -33,13 +35,14 @@ struct WidgetSnapshot: Codable, Equatable {
     var todos: [String]
 
     static let signedOut = WidgetSnapshot(
-        signedIn: false, officeName: "", updatedAt: Date(), unreadCount: 0,
+        signedIn: false, officeId: nil, officeName: "", updatedAt: Date(), unreadCount: 0,
         notices: [], dues: [], openTodoCount: 0, todos: []
     )
 
     /// Örnek veri (widget galerisi ve önizleme).
     static let sample = WidgetSnapshot(
         signedIn: true,
+        officeId: nil,
         officeName: "SAGG+ Mimarlık",
         updatedAt: Date(),
         unreadCount: 3,
@@ -90,6 +93,21 @@ enum WidgetSnapshotStore {
         guard let data = try? encoder.encode(snapshot) else { return false }
         // Kilitli cihazda da widget okuyabilsin; içerik iş özetidir.
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return true
+    }
+}
+
+extension WidgetSnapshot {
+    /// Push ile gelen bildirimi özete işler (uygulama kapalıyken). Okunmamış
+    /// sayısı sunucunun gönderdiği kesin değerdir; liste en fazla 6 kayıt tutar.
+    /// Özet değiştiyse true döner.
+    mutating func applyPush(officeId: String, notificationId: String, title: String, text: String, unread: Int?) -> Bool {
+        guard signedIn, self.officeId == nil || self.officeId == officeId else { return false }
+        guard !notices.contains(where: { $0.id == notificationId }) else { return false }
+        notices.insert(Notice(id: notificationId, title: title, text: text, at: Date(), read: false), at: 0)
+        if notices.count > 6 { notices.removeLast(notices.count - 6) }
+        unreadCount = unread ?? (unreadCount + 1)
+        updatedAt = Date()
         return true
     }
 }

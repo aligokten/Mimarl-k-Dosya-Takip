@@ -1431,7 +1431,15 @@ exports.pushOnNotification = onDocumentCreated(
 
     const body = cleanText(notification.text, 500);
     const byName = cleanText(notification.byName, 120);
-    const data = { officeId, notificationId };
+    // Widget alanları: iOS bildirim servis uzantısı (Ruhsat360Bildirim) bunları
+    // uygulama kapalıyken widget özetine işler. FCM data değerleri metindir.
+    const data = {
+      officeId,
+      notificationId,
+      unread: String(badge),
+      wTitle: cleanText(notification.projectName, 120) || pushTitle(notification),
+      wText: body,
+    };
     if (notification.projectId) data.projectId = String(notification.projectId);
 
     const response = await getMessaging().sendEachForMulticast({
@@ -1441,7 +1449,8 @@ exports.pushOnNotification = onDocumentCreated(
         body: byName ? `${body} — ${byName}` : body,
       },
       data,
-      apns: { payload: { aps: { sound: "default", badge } } },
+      // mutable-content: bildirim gösterilmeden önce servis uzantısı çalışır.
+      apns: { payload: { aps: { sound: "default", badge, "mutable-content": 1 } } },
     });
 
     const stale = [];

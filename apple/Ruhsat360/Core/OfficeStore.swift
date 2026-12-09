@@ -84,6 +84,7 @@ final class OfficeStore {
         let open = todos.filter { !$0.done }
         return WidgetSnapshot(
             signedIn: true,
+            officeId: officeId,
             officeName: officeName,
             updatedAt: Date(),
             unreadCount: unreadCount,
