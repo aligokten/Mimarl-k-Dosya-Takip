@@ -4,6 +4,21 @@ import AuthenticationServices
 /// Ana ekran. iPhone'da alt sekmeler; iPad ve Mac'te web paneldeki gibi
 /// sol kenar çubuğu (sidebarAdaptable). Ofis ve hesap bilgileri ayrı sayfada.
 struct HomeView: View {
+    private func openDeepLink() {
+        switch DeepLinkRouter.shared.consume() {
+        case .home:
+            tab = "home"
+        case .notifications:
+            showNotifications = true
+        case .project:
+            // Proje kimliğini Projeler sekmesi tüketir (ilk açılışta da).
+            tab = "projects"
+            NotificationCenter.default.post(name: DeepLinkRouter.openProject, object: nil)
+        case nil:
+            break
+        }
+    }
+
     @Environment(SessionStore.self) private var session
     @State private var showAccount = false
     @State private var showNotifications = false
@@ -64,6 +79,11 @@ struct HomeView: View {
         .onAppear {
             if DashboardView.isPhone && !Self.phoneTabs.contains(tab) { tab = "home" }
             if PushManager.shared.consumePendingChat() { tab = "chat" }
+            openDeepLink()
+        }
+        // Widget'a dokununca ilgili ekran açılır.
+        .onReceive(NotificationCenter.default.publisher(for: DeepLinkRouter.route)) { _ in
+            openDeepLink()
         }
         .onReceive(NotificationCenter.default.publisher(for: PushManager.openChat)) { _ in
             _ = PushManager.shared.consumePendingChat()

@@ -109,7 +109,7 @@ final class SessionStore {
             self.member = member
             if office.isActive {
                 let admin = member.role == "ADMIN" || office.ownerUid == user.uid
-                self.officeData.start(officeId: officeId, uid: user.uid, isAdmin: admin)
+                self.officeData.start(officeId: officeId, uid: user.uid, isAdmin: admin, officeName: office.name)
                 phase = .ready
                 Task { await PushManager.shared.enable(for: user.uid) }
             } else {

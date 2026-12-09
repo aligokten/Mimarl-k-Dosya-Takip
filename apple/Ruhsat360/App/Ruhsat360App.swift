@@ -31,6 +31,7 @@ struct Ruhsat360App: App {
                 .font(.brand(.body))
                 .preferredColorScheme((AppearancePreference(rawValue: appearance) ?? .dark).colorScheme)
                 .onOpenURL { url in
+                    if DeepLinkRouter.shared.handle(url) { return }
                     _ = GIDSignIn.sharedInstance.handle(url)
                 }
         }
