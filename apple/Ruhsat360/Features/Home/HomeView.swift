@@ -56,6 +56,9 @@ struct HomeView: View {
                     Tab("Şablonlar", systemImage: "doc.text", value: "templates") {
                         TemplatesView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
                     }
+                    Tab("Ofis Evrakı", systemImage: "folder.badge.person.crop", value: "officeDocuments") {
+                        OfficeDocumentsView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
+                    }
                     Tab("Mevzuat", systemImage: "books.vertical", value: "mevzuat") {
                         MevzuatView(onShowAccount: { showAccount = true }, onShowNotifications: { showNotifications = true })
                     }

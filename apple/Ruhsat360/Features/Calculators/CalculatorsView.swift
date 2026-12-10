@@ -77,6 +77,10 @@ struct CalculatorLinksCard: View {
                 TemplatesView(embedded: true)
             }
             Divider()
+            link(title: "Ofis Evrakı", detail: "\(store.officeDocuments.count) evrak · vergi levhası, oda ve yetki belgeleri", systemImage: "folder.badge.person.crop") {
+                OfficeDocumentsView(embedded: true)
+            }
+            Divider()
             link(title: "Mevzuat", detail: "Mevzuat ve imar plan notları", systemImage: "books.vertical") {
                 MevzuatView(embedded: true)
             }

@@ -154,6 +154,18 @@ service cloud.firestore {
         !('tempPasswordHash' in request.resource.data);
     }
 
+    // Ofis evrakı kaydı: dosya ofisin officeDocuments klasöründe olmalı.
+    function validOfficeDocument(officeId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['name', 'category', 'storagePath', 'contentType', 'size', 'expiryDate', 'note', 'createdAt', 'byUid', 'byName', 'updatedAt']) &&
+        d.name is string && d.name.size() > 0 && d.name.size() <= 200 &&
+        d.category in ['VERGI', 'TICARET_ODASI', 'MESLEK_ODASI', 'YETKI', 'IMZA', 'SGK', 'SIGORTA', 'SOZLESME', 'DIGER'] &&
+        d.storagePath is string &&
+        d.storagePath.matches('offices/' + officeId + '/officeDocuments/[^/]+') &&
+        d.get('expiryDate', '') is string &&
+        d.get('note', '') is string && d.get('note', '').size() <= 1000;
+    }
+
     function isOfficeOwner(officeId) {
       return signedIn() &&
         exists(/databases/$(database)/documents/offices/$(officeId)) &&
@@ -528,6 +540,17 @@ service cloud.firestore {
         }
       }
 
+      // Ofis evrakı (vergi levhası, ticaret/meslek odası, yetki belgeleri…):
+      // üyeler görür, yalnızca yönetici ekler/düzenler/siler.
+      match /officeDocuments/{docId} {
+        allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
+        allow create: if isOfficeAdmin(officeId) && validOfficeDocument(officeId) &&
+          request.resource.data.byUid == request.auth.uid;
+        allow update: if isOfficeAdmin(officeId) && validOfficeDocument(officeId) &&
+          request.resource.data.storagePath == resource.data.storagePath;
+        allow delete: if isOfficeAdmin(officeId) || isPlatformAdmin();
+      }
+
       // Ofis geneli hareket akışı ("Son İşlemler"): ekle, değiştirme/silme yok.
       match /activity/{activityId} {
         allow read: if hasOfficeAccess(officeId) || isPlatformAdmin();
@@ -553,7 +576,7 @@ service cloud.firestore {
       // kendisini ve members/invites/notifications'ı da kapsayıp yukarıdaki
       // kısıtlamaları geçersiz kılıyordu.
       match /{sub}/{rest=**} {
-        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos', 'chat', 'chatReports', 'chatPrefs', 'activity']) &&
+        allow read, write: if !(sub in ['members', 'invites', 'notifications', 'leaveRequests', 'projects', 'contacts', 'todos', 'chat', 'chatReports', 'chatPrefs', 'activity', 'officeDocuments']) &&
           (hasOfficeAccess(officeId) || isPlatformAdmin());
       }
     }

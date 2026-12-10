@@ -217,7 +217,7 @@ struct ProjectDetailView: View {
         do {
             let data = try Data(contentsOf: url)
             guard let kind = DocumentFileTypes.kind(of: url) else {
-                errorMessage = "Yalnızca PDF, görsel, DWG ve DXF dosyaları eklenebilir."
+                errorMessage = "Yalnızca PDF, görsel, DWG/DXF, Word, Excel ve ZIP dosyaları eklenebilir."
                 return
             }
             prepareUpload(PendingUpload(

@@ -935,3 +935,57 @@ struct ChatReport: Identifiable {
         createdAt = field(data, "createdAt") ?? ""
     }
 }
+
+/// offices/{id}/officeDocuments/{id} — ofisin kendi evrakı (vergi levhası,
+/// oda kayıtları, yetki belgeleri…). Üyeler görür; yönetici ekler/siler.
+struct OfficeDocument: Identifiable, Hashable {
+    enum Category: String, CaseIterable, Identifiable {
+        case vergi = "VERGI"
+        case ticaretOdasi = "TICARET_ODASI"
+        case meslekOdasi = "MESLEK_ODASI"
+        case yetki = "YETKI"
+        case imza = "IMZA"
+        case sgk = "SGK"
+        case sigorta = "SIGORTA"
+        case sozlesme = "SOZLESME"
+        case diger = "DIGER"
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .vergi: return "Vergi levhası"
+            case .ticaretOdasi: return "Ticaret odası / sicil"
+            case .meslekOdasi: return "Meslek odası"
+            case .yetki: return "Yetki belgeleri"
+            case .imza: return "İmza sirküleri"
+            case .sgk: return "SGK"
+            case .sigorta: return "Sigorta"
+            case .sozlesme: return "Sözleşmeler"
+            case .diger: return "Diğer"
+            }
+        }
+    }
+
+    let id: String
+    let name: String
+    let category: Category
+    let storagePath: String
+    let contentType: String?
+    let expiryDate: String?
+    let note: String?
+    let byName: String?
+
+    init(id: String, data: [String: Any]) {
+        self.id = id
+        name = field(data, "name") ?? "Evrak"
+        category = Category(rawValue: field(data, "category") ?? "") ?? .diger
+        storagePath = field(data, "storagePath") ?? ""
+        contentType = field(data, "contentType")
+        expiryDate = field(data, "expiryDate")
+        note = field(data, "note")
+        byName = field(data, "byName")
+    }
+
+    var daysLeft: Int? { DateText.daysUntil(expiryDate ?? "") }
+}

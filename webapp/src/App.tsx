@@ -20,6 +20,7 @@ import {
   GearIcon,
   GridIcon,
   MoonIcon,
+  PaperclipIcon,
   ScaleIcon,
   SunIcon,
   UsersIcon,
@@ -39,6 +40,7 @@ import TaahhutnameUpload from "./pages/TaahhutnameUpload";
 import Profile from "./pages/Profile";
 import Team from "./pages/Team";
 import Mevzuat from "./pages/Mevzuat";
+import OfficeDocuments from "./pages/OfficeDocuments";
 import Uzmanlar from "./pages/Uzmanlar";
 import PlatformAdmin from "./pages/PlatformAdmin";
 
@@ -49,6 +51,7 @@ const NAV_ITEMS = [
   { to: "/uzmanlar", label: "Uzmanlar", end: false, icon: BuildingIcon },
   { to: "/sablonlar", label: "Şablonlar", end: false, icon: FileIcon },
   { to: "/mevzuat", label: "Mevzuat", end: false, icon: ScaleIcon },
+  { to: "/ofis-evraki", label: "Ofis Evrakı", end: false, icon: PaperclipIcon },
   { to: "/ayarlar", label: "Ayarlar", end: false, icon: GearIcon },
 ];
 
@@ -361,6 +364,7 @@ export default function App() {
               />
               <Route path="/sablonlar/:id" element={<TemplateEditor />} />
               <Route path="/mevzuat" element={<Mevzuat />} />
+              <Route path="/ofis-evraki" element={<OfficeDocuments />} />
               <Route path="/profil" element={<Profile />} />
               <Route path="/ekip" element={<Team />} />
               <Route path="/ayarlar" element={<Settings />} />
