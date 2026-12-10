@@ -254,12 +254,13 @@ exports.sendDateReminders = onSchedule(
       const officeName = office.name || "Ruhsat360 Ofisi";
 
       try {
-        const [membersSnap, projectsSnap, contactsSnap, serviceTypesSnap] =
+        const [membersSnap, projectsSnap, contactsSnap, serviceTypesSnap, officeDocsSnap] =
           await Promise.all([
             db.collection(`offices/${officeId}/members`).get(),
             db.collection(`offices/${officeId}/projects`).get(),
             db.collection(`offices/${officeId}/contacts`).get(),
             db.collection(`offices/${officeId}/serviceTypes`).get(),
+            db.collection(`offices/${officeId}/officeDocuments`).get(),
           ]);
 
         const members = new Map(); // uid -> { uid, email, displayName, role }
@@ -391,6 +392,26 @@ exports.sendDateReminders = onSchedule(
             )}).`,
             line: `${c.name || "Kişi"} — vekaletname geçerlilik ${trDate(
               c.poaExpiryDate
+            )} (${d} gün kaldı)`,
+          });
+        }
+
+        // 4) Ofis evrakı (vergi levhası, oda/yetki belgeleri…) — yöneticilere
+        for (const oDoc of officeDocsSnap.docs) {
+          const o = oDoc.data() || {};
+          if (!o.expiryDate) continue;
+          const d = daysBetween(todayStr, o.expiryDate);
+          if (d === null || !REMINDER_MILESTONES.includes(d)) continue;
+          await emit({
+            type: "ofis",
+            key: oDoc.id,
+            milestone: d,
+            recipients: resolve(adminUids),
+            text: `Ofis evrakı "${o.name || "Evrak"}" geçerliliğine ${d} gün kaldı (${trDate(
+              o.expiryDate
+            )}).`,
+            line: `Ofis evrakı — ${o.name || "Evrak"}: geçerlilik ${trDate(
+              o.expiryDate
             )} (${d} gün kaldı)`,
           });
         }
@@ -1431,7 +1452,15 @@ exports.pushOnNotification = onDocumentCreated(
 
     const body = cleanText(notification.text, 500);
     const byName = cleanText(notification.byName, 120);
-    const data = { officeId, notificationId };
+    // Widget alanları: iOS bildirim servis uzantısı (Ruhsat360Bildirim) bunları
+    // uygulama kapalıyken widget özetine işler. FCM data değerleri metindir.
+    const data = {
+      officeId,
+      notificationId,
+      unread: String(badge),
+      wTitle: cleanText(notification.projectName, 120) || pushTitle(notification),
+      wText: body,
+    };
     if (notification.projectId) data.projectId = String(notification.projectId);
 
     const response = await getMessaging().sendEachForMulticast({
@@ -1441,7 +1470,8 @@ exports.pushOnNotification = onDocumentCreated(
         body: byName ? `${body} — ${byName}` : body,
       },
       data,
-      apns: { payload: { aps: { sound: "default", badge } } },
+      // mutable-content: bildirim gösterilmeden önce servis uzantısı çalışır.
+      apns: { payload: { aps: { sound: "default", badge, "mutable-content": 1 } } },
     });
 
     const stale = [];
@@ -2213,6 +2243,18 @@ exports.projectAction = onCall(PROJECT_REGION, async (request) => {
         if ("expiryDate" in data) {
           if (isDateString(data.expiryDate)) next.expiryDate = data.expiryDate;
           else delete next.expiryDate;
+        }
+        // Evrakın ait olduğu hizmet; boş değer "genel" (hizmete bağlı değil).
+        if ("projectServiceId" in data) {
+          const serviceId = cleanText(data.projectServiceId, 200);
+          if (serviceId) {
+            if (!(current.services || []).some((s) => s && s.id === serviceId)) {
+              throw new HttpsError("invalid-argument", "Hizmet bulunamadı.");
+            }
+            next.projectServiceId = serviceId;
+          } else {
+            delete next.projectServiceId;
+          }
         }
         const list = [...documents];
         list[index] = next;

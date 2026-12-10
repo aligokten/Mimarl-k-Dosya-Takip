@@ -25,6 +25,7 @@ final class OfficeStore {
     private(set) var activity: [OfficeActivity] = []
     private(set) var professionals: [Professional] = []
     private(set) var mevzuat: [MevzuatDoc] = []
+    private(set) var officeDocuments: [OfficeDocument] = []
     private(set) var templates: [DocTemplate] = []
     private(set) var chat: [ChatMessage] = []
     private(set) var chatLoaded = false
@@ -84,6 +85,7 @@ final class OfficeStore {
         let open = todos.filter { !$0.done }
         return WidgetSnapshot(
             signedIn: true,
+            officeId: officeId,
             officeName: officeName,
             updatedAt: Date(),
             unreadCount: unreadCount,
@@ -263,6 +265,19 @@ final class OfficeStore {
                 }
             })
         }
+        listeners.append(office.collection("officeDocuments").addSnapshotListener { [weak self] snapshot, _ in
+            guard let docs = snapshot?.documents else { return }
+            let list = docs.map { OfficeDocument(id: $0.documentID, data: $0.data()) }
+                .sorted {
+                    let a = OfficeDocument.Category.allCases.firstIndex(of: $0.category) ?? 0
+                    let b = OfficeDocument.Category.allCases.firstIndex(of: $1.category) ?? 0
+                    return a != b ? a < b : $0.name.localizedCompare($1.name) == .orderedAscending
+                }
+            Task { @MainActor in
+                guard let self, self.officeId == officeId else { return }
+                self.officeDocuments = list
+            }
+        })
         listeners.append(office.collection("mevzuat").addSnapshotListener { [weak self] snapshot, _ in
             guard let docs = snapshot?.documents else { return }
             let list = docs.map { MevzuatDoc(id: $0.documentID, data: $0.data()) }
@@ -299,6 +314,7 @@ final class OfficeStore {
         members = []
         professionals = []
         mevzuat = []
+        officeDocuments = []
         templates = []
         chat = []
         chatLoaded = false
@@ -855,7 +871,8 @@ final class OfficeStore {
         name: String,
         data: Data,
         fileExtension: String,
-        contentType: String
+        contentType: String,
+        projectServiceId: String? = nil
     ) async throws {
         guard let officeId else { throw SignInError("Ofis bulunamadı.") }
         guard data.count < Self.maxDocumentBytes else {
@@ -874,19 +891,97 @@ final class OfficeStore {
         }
 
         do {
-            _ = try await functions.httpsCallable("addProjectDocument").call([
+            var payload: [String: Any] = [
                 "officeId": officeId,
                 "projectId": projectId,
                 "storagePath": path,
                 "name": name,
                 "contentType": contentType,
                 "size": data.count,
-            ])
+            ]
+            if let projectServiceId, !projectServiceId.isEmpty {
+                payload["projectServiceId"] = projectServiceId
+            }
+            _ = try await functions.httpsCallable("addProjectDocument").call(payload)
         } catch {
             // Kayıt oluşturulamadıysa yetim dosya bırakma.
             try? await reference.delete()
             throw Self.readable(error, fallback: "Evrak projeye eklenemedi.")
         }
+    }
+
+    // MARK: - Ofis evrakı (yönetici)
+
+    /// Ofis evrakını yükler: offices/{officeId}/officeDocuments/{benzersiz-ad}
+    func uploadOfficeDocument(
+        name: String,
+        category: OfficeDocument.Category,
+        expiryDate: String?,
+        note: String?,
+        data: Data,
+        fileExtension: String,
+        contentType: String
+    ) async throws {
+        guard let officeRef, let officeId, let uid else { throw SignInError("Ofis bulunamadı.") }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw SignInError("Evrak adı boş olamaz.") }
+        guard data.count < Self.maxDocumentBytes else { throw SignInError("Dosya 25 MB'tan büyük olamaz.") }
+        let fileName = "\(UUID().uuidString.lowercased())-\(Self.slug(trimmed)).\(fileExtension.lowercased())"
+        let path = "offices/\(officeId)/officeDocuments/\(fileName)"
+        let reference = Storage.storage().reference(withPath: path)
+        let metadata = StorageMetadata()
+        metadata.contentType = contentType
+        do {
+            _ = try await reference.putDataAsync(data, metadata: metadata)
+        } catch {
+            throw SignInError("Dosya yüklenemedi: \(error.localizedDescription)")
+        }
+        var record: [String: Any] = [
+            "name": trimmed,
+            "category": category.rawValue,
+            "storagePath": path,
+            "contentType": contentType,
+            "size": data.count,
+            "createdAt": ISO8601DateFormatter.webStyle.string(from: Date()),
+            "byUid": uid,
+            "byName": members.first { $0.id == uid }?.displayName ?? "",
+        ]
+        if let expiryDate, !expiryDate.isEmpty { record["expiryDate"] = expiryDate }
+        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { record["note"] = note }
+        do {
+            try await officeRef.collection("officeDocuments").document(UUID().uuidString.lowercased()).setData(record)
+        } catch {
+            try? await reference.delete()
+            throw SignInError("Evrak kaydedilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    func updateOfficeDocument(_ document: OfficeDocument, name: String, category: OfficeDocument.Category, expiryDate: String?, note: String?) async throws {
+        guard let officeRef else { throw SignInError("Ofis bulunamadı.") }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw SignInError("Evrak adı boş olamaz.") }
+        let cleanNote = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        do {
+            try await officeRef.collection("officeDocuments").document(document.id).updateData([
+                "name": trimmed,
+                "category": category.rawValue,
+                "expiryDate": (expiryDate?.isEmpty == false) ? (expiryDate! as Any) : (FieldValue.delete() as Any),
+                "note": cleanNote.isEmpty ? (FieldValue.delete() as Any) : (cleanNote as Any),
+                "updatedAt": ISO8601DateFormatter.webStyle.string(from: Date()),
+            ])
+        } catch {
+            throw SignInError("Evrak kaydedilemedi: \(error.localizedDescription)")
+        }
+    }
+
+    func deleteOfficeDocument(_ document: OfficeDocument) async throws {
+        guard let officeRef else { throw SignInError("Ofis bulunamadı.") }
+        do {
+            try await officeRef.collection("officeDocuments").document(document.id).delete()
+        } catch {
+            throw SignInError("Evrak silinemedi: \(error.localizedDescription)")
+        }
+        try? await Storage.storage().reference(withPath: document.storagePath).delete()
     }
 
     /// Ofis ortak alanındaki evrakın indirme bağlantısını alır; istek

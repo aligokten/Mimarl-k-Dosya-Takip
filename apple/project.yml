@@ -12,7 +12,7 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.1.0"
+    MARKETING_VERSION: "1.1.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     # Apple Developer Program — Team ID (bireysel hesap: Ali Gökten)
@@ -47,6 +47,9 @@ targets:
     dependencies:
       # Ana ekran / kilit ekranı widget'ı yalnızca iOS ve iPadOS'ta gömülür.
       - target: Ruhsat360Widgets
+        destinationFilters: [iOS]
+      # Push geldiğinde (uygulama kapalıyken de) widget'ı güncelleyen uzantı.
+      - target: Ruhsat360Bildirim
         destinationFilters: [iOS]
       - package: Firebase
         product: FirebaseAuth
@@ -164,5 +167,27 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Ruhsat360Widgets/Ruhsat360Widgets.entitlements
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+  # Bildirim servis uzantısı (iOS/iPadOS): push gösterilmeden önce widget
+  # özetine işler ve widget'ları yeniler.
+  Ruhsat360Bildirim:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Ruhsat360Bildirim
+        excludes:
+          - "*.entitlements"
+          - "Info.plist"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ruhsat360.app.bildirim
+        PRODUCT_NAME: Ruhsat360Bildirim
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: Ruhsat360Bildirim/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Ruhsat360Bildirim/Ruhsat360Bildirim.entitlements
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES

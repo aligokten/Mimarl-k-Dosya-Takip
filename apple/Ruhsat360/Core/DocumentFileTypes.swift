@@ -26,7 +26,20 @@ enum DocumentFileTypes {
     static var dxf: UTType { cadType("dxf", imported: "com.autodesk.dxf") }
 
     /// Dosya seçicide seçilebilen türler.
-    static var allowed: [UTType] { [.pdf, .image, dwg, dxf] }
+    static var allowed: [UTType] { [.pdf, .image, dwg, dxf] + officeTypes }
+
+    /// Word, Excel ve ZIP (sunucu ve Storage kuralları da kabul eder).
+    private static let officeContentTypes = [
+        "doc": "application/msword",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls": "application/vnd.ms-excel",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "zip": "application/zip",
+    ]
+
+    private static var officeTypes: [UTType] {
+        officeContentTypes.keys.compactMap { UTType(filenameExtension: $0) }
+    }
 
     static func isCAD(extension ext: String) -> Bool {
         cadContentTypes[ext.lowercased()] != nil
@@ -37,6 +50,9 @@ enum DocumentFileTypes {
         let ext = url.pathExtension.lowercased()
         if let cad = cadContentTypes[ext] {
             return Kind(fileExtension: ext, contentType: cad)
+        }
+        if let office = officeContentTypes[ext] {
+            return Kind(fileExtension: ext, contentType: office)
         }
         let type = UTType(filenameExtension: ext) ?? .data
         if type.conforms(to: .pdf) {

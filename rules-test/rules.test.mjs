@@ -550,3 +550,28 @@ test("AÇIK (D4): takip sayfası ve bağlantısı istemciden oluşturulamaz", as
   await assertFails(setDoc(doc(emp, "offices/o1/projects/p5"), { name: "Yeni", shareEnabled: true, shareToken: "abc" }));
   await assertSucceeds(setDoc(doc(emp, "offices/o1/projects/p6"), { name: "Yeni", shareEnabled: false }));
 });
+
+test("ofis evrakı: üye görür, yalnızca yönetici ekler/düzenler/siler", async () => {
+  const owner = as("owner", "owner@x.com");
+  const emp = as("emp", "emp@x.com");
+  const rec = (extra = {}) => ({
+    name: "Vergi Levhası 2026", category: "VERGI", storagePath: "offices/o1/officeDocuments/v.pdf",
+    contentType: "application/pdf", size: 1000, createdAt: "2026-12-10T10:00:00Z", byUid: "owner", byName: "Ali", ...extra,
+  });
+  await assertFails(setDoc(doc(emp, "offices/o1/officeDocuments/d0"), rec({ byUid: "emp" })));
+  await assertSucceeds(setDoc(doc(owner, "offices/o1/officeDocuments/d1"), rec({ expiryDate: "2027-01-31" })));
+  await assertSucceeds(getDocs(collection(emp, "offices/o1/officeDocuments")));
+  await assertFails(getDocs(collection(as("other", "other@x.com"), "offices/o1/officeDocuments")));
+
+  // Yol başka ofise / klasöre işaret edemez, tür listede olmalı, alanlar sınırlı.
+  await assertFails(setDoc(doc(owner, "offices/o1/officeDocuments/d2"), rec({ storagePath: "offices/o2/officeDocuments/v.pdf" })));
+  await assertFails(setDoc(doc(owner, "offices/o1/officeDocuments/d3"), rec({ category: "GIZLI" })));
+  await assertFails(setDoc(doc(owner, "offices/o1/officeDocuments/d4"), rec({ byUid: "emp" })));
+  await assertFails(setDoc(doc(owner, "offices/o1/officeDocuments/d5"), rec({ url: "https://x" })));
+
+  await assertFails(updateDoc(doc(emp, "offices/o1/officeDocuments/d1"), { name: "Değişti" }));
+  await assertSucceeds(updateDoc(doc(owner, "offices/o1/officeDocuments/d1"), { name: "Vergi Levhası", expiryDate: deleteField() }));
+  await assertFails(updateDoc(doc(owner, "offices/o1/officeDocuments/d1"), { storagePath: "offices/o1/officeDocuments/baska.pdf" }));
+  await assertFails(deleteDoc(doc(emp, "offices/o1/officeDocuments/d1")));
+  await assertSucceeds(deleteDoc(doc(owner, "offices/o1/officeDocuments/d1")));
+});

@@ -89,6 +89,15 @@ service firebase.storage {
       allow update: if false;
     }
 
+    // Ofis evrakı: offices/{officeId}/officeDocuments/{dosya}
+    // Üyeler okur; yalnızca yönetici yükler ve siler (proje evrakıyla aynı türler).
+    match /offices/{officeId}/officeDocuments/{fileName} {
+      allow read: if hasOfficeAccess(officeId);
+      allow create: if resource == null && isOfficeAdmin(officeId) && isAllowedDocument();
+      allow delete: if isOfficeAdmin(officeId);
+      allow update: if false;
+    }
+
     // Kişi vekaletnamesi: offices/{officeId}/contacts/{contactId}/{dosya}
     // Ofis üyeleri okur ve yükler (PDF ya da görsel, en fazla 25 MB).
     match /offices/{officeId}/contacts/{contactId}/{fileName} {

@@ -62,6 +62,8 @@ import type {
   Member,
   MemberRole,
   MevzuatDoc,
+  OfficeDocCategory,
+  OfficeDocument,
   MevzuatKind,
   Office,
   PlatformLeadNotice,
@@ -120,6 +122,7 @@ export interface AppState {
   activityFeed: Activity[];
   professionals: Professional[];
   mevzuat: MevzuatDoc[];
+  officeDocuments: OfficeDocument[];
   chat: ChatMessage[];
   leaveRequests: LeaveRequest[];
   platformMessages: PlatformMessage[];
@@ -145,6 +148,7 @@ let state: AppState = {
   activityFeed: [],
   professionals: [],
   mevzuat: [],
+  officeDocuments: [],
   chat: [],
   leaveRequests: [],
   platformMessages: [],
@@ -744,6 +748,16 @@ async function startForMember(fbUser: FbUser, requestedOfficeId?: string) {
 
   dataUnsubs.push(
     onSnapshot(
+      collection(db(), "offices", officeId, "officeDocuments"),
+      (snap) => {
+        set({ officeDocuments: snap.docs.map((d) => stripId<OfficeDocument>(d)) });
+      },
+      () => set({ officeDocuments: [] })
+    )
+  );
+
+  dataUnsubs.push(
+    onSnapshot(
       query(collection(db(), "offices", officeId, "chat"), orderBy("at", "desc"), limit(100)),
       (snap) => {
         const list = snap.docs
@@ -831,6 +845,7 @@ export function initAuth() {
         activityFeed: [],
         professionals: [],
         mevzuat: [],
+  officeDocuments: [],
         chat: [],
         leaveRequests: [],
         platformMessages: [],
@@ -1109,6 +1124,7 @@ export async function signOutUser() {
       activityFeed: [],
       professionals: [],
       mevzuat: [],
+  officeDocuments: [],
       chat: [],
       leaveRequests: [],
       platformMessages: [],
@@ -2190,6 +2206,63 @@ export async function uploadPoaFile(contactId: string, file: File): Promise<stri
     poaUrl: deleteField(),
   });
   return storagePath;
+}
+
+// ---- Ofis evrakı ----
+// Vergi levhası, oda ve yetki belgeleri gibi ofise ait evrak. Üyeler görür,
+// yönetici yükler/düzenler/siler (kurallar denetler).
+
+export async function uploadOfficeDocument(
+  file: File,
+  input: { name: string; category: OfficeDocCategory; expiryDate?: string; note?: string }
+): Promise<void> {
+  const officeId = requireOfficeId();
+  const me = currentName();
+  const name = input.name.trim();
+  if (!name) throw new Error("Evrak adı boş olamaz.");
+  const contentType = officeFileContentType(file);
+  const storagePath = `offices/${officeId}/officeDocuments/${storageFileName(file, name)}`;
+  const fileRef = storageRef(storage(), storagePath);
+  await uploadBytes(fileRef, file, { contentType });
+  try {
+    const record: Record<string, unknown> = {
+      name,
+      category: input.category,
+      storagePath,
+      contentType,
+      size: file.size,
+      createdAt: new Date().toISOString(),
+      byUid: me.uid,
+      byName: me.name,
+    };
+    if (input.expiryDate) record.expiryDate = input.expiryDate;
+    if (input.note?.trim()) record.note = input.note.trim();
+    await setDoc(doc(collection(db(), "offices", officeId, "officeDocuments")), record);
+  } catch (err) {
+    // Kayıt yazılamadıysa yetim dosya bırakma.
+    await deleteObject(fileRef).catch(() => {});
+    throw err;
+  }
+}
+
+export async function updateOfficeDocument(
+  id: string,
+  patch: { name: string; category: OfficeDocCategory; expiryDate?: string; note?: string }
+): Promise<void> {
+  const name = patch.name.trim();
+  if (!name) throw new Error("Evrak adı boş olamaz.");
+  await updateDoc(officeDoc("officeDocuments", id), {
+    name,
+    category: patch.category,
+    expiryDate: patch.expiryDate ? patch.expiryDate : deleteField(),
+    note: patch.note?.trim() ? patch.note.trim() : deleteField(),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function deleteOfficeDocument(item: OfficeDocument): Promise<void> {
+  await deleteDoc(officeDoc("officeDocuments", item.id));
+  await deleteObject(storageRef(storage(), item.storagePath)).catch(() => {});
 }
 
 // ---- Eski Drive dosyalarını güvene alma ----

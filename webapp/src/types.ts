@@ -482,3 +482,43 @@ export const MEMBER_ROLE_LABELS: Record<MemberRole, string> = {
 };
 
 export const MAX_MEMBERS = 10;
+
+// Ofis evrakı: vergi levhası, ticaret/meslek odası, yetki belgeleri vb.
+// offices/{officeId}/officeDocuments/{id}; dosya Storage'da aynı klasörde.
+export type OfficeDocCategory =
+  | "VERGI"
+  | "TICARET_ODASI"
+  | "MESLEK_ODASI"
+  | "YETKI"
+  | "IMZA"
+  | "SGK"
+  | "SIGORTA"
+  | "SOZLESME"
+  | "DIGER";
+
+export const OFFICE_DOC_CATEGORIES: { value: OfficeDocCategory; label: string }[] = [
+  { value: "VERGI", label: "Vergi levhası" },
+  { value: "TICARET_ODASI", label: "Ticaret odası / sicil" },
+  { value: "MESLEK_ODASI", label: "Meslek odası" },
+  { value: "YETKI", label: "Yetki belgeleri" },
+  { value: "IMZA", label: "İmza sirküleri" },
+  { value: "SGK", label: "SGK" },
+  { value: "SIGORTA", label: "Sigorta" },
+  { value: "SOZLESME", label: "Sözleşmeler" },
+  { value: "DIGER", label: "Diğer" },
+];
+
+export interface OfficeDocument {
+  id: string;
+  name: string;
+  category: OfficeDocCategory;
+  storagePath: string;
+  contentType?: string;
+  size?: number;
+  expiryDate?: string; // yyyy-MM-dd; süresi dolmadan yöneticilere hatırlatılır
+  note?: string;
+  createdAt: string;
+  updatedAt?: string;
+  byUid: string;
+  byName?: string;
+}

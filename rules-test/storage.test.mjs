@@ -231,3 +231,17 @@ test("AÇIK: izin raporunu başka çalışan okuyamaz, başkası adına yüklene
   await assertFails(storageAs("emp2").ref("offices/o1/leave/emp/sahte.pdf").put(PDF, { contentType: "application/pdf" }));
   await assertFails(storageAs("emp").ref("offices/o1/leave/emp/x.html").put(PDF, { contentType: "text/html" }));
 });
+
+test("ofis evrakı: yönetici yükler, üye okur, başka ofis erişemez", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "offices/o1/members/owner"), { uid: "owner", role: "ADMIN" });
+  });
+  const path = "offices/o1/officeDocuments/vergi-levhasi.pdf";
+  await assertFails(storageAs("emp").ref("offices/o1/officeDocuments/x.pdf").put(PDF, { contentType: "application/pdf" }));
+  await assertSucceeds(storageAs("owner").ref(path).put(PDF, { contentType: "application/pdf" }));
+  await assertSucceeds(storageAs("emp").ref(path).getMetadata());
+  await assertFails(storageAs("other").ref(path).getMetadata());
+  await assertFails(storageAs("owner").ref("offices/o1/officeDocuments/a.html").put(PDF, { contentType: "text/html" }));
+  await assertFails(storageAs("emp").ref(path).delete());
+  await assertSucceeds(storageAs("owner").ref(path).delete());
+});
