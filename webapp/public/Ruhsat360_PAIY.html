@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="tr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Ruhsat360 · İmar evrak kontrolü</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f3;color:#172e37;font:15px/1.5 system-ui,sans-serif;--green:#006953;--line:#d7e0dc}
+header{background:#102f33;color:white}header div,main,footer{max-width:1200px;margin:auto;padding:24px}
+header div,.top,.actions,.brand{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-weight:750;letter-spacing:-.7px;font-size:21px;gap:5px}.brand span{color:#7cdec0}
+small,.tag{font-size:12px;letter-spacing:.3px}header small{color:#ace8d6}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,3.1vw,36px);line-height:1.15;letter-spacing:-1px;margin:7px 0 10px}
+h2{font-size:21px;letter-spacing:-.5px}p{color:#4d6266}.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:22px 0}
+button,select,input{font:inherit;color:inherit;background:white;border:1px solid #b9cac6;border-radius:8px;padding:10px 12px;min-width:0;max-width:100%}
+button{cursor:pointer;font-size:14px;font-weight:650}button:disabled{opacity:.5;cursor:default}button:hover{border-color:var(--green)}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #439b8d}
+.active,.primary{background:var(--green);color:white;border-color:var(--green)}.columns{display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start}
+aside,article,details{border:1px solid var(--line);background:white;border-radius:15px;padding:20px;min-width:0}
+label{font-size:13px;font-weight:650;display:block;margin-top:15px}select,input{width:100%;margin-top:6px;font-size:15px;font-weight:450;min-height:43px}
+aside p,footer,p.tip,details{font-size:13px}aside p{margin-top:12px}.actions{justify-content:flex-start;gap:7px;margin:14px 0}
+#stage{font-size:13px;color:var(--green);margin:9px 0}#meta{font-weight:700;color:var(--green);font-size:13px}
+.row{border-top:1px solid var(--line);display:grid;grid-template-columns:84px auto;gap:10px;padding:15px 0;break-inside:avoid}.row p{font-size:14px;margin:3px 0}.row small{color:#506666}
+.tag{height:fit-content;text-align:center;font-weight:700;background:#e8f1f6;color:#264d6b;border-radius:5px;padding:4px 1px}.doc{color:#00563d;background:#dcf5e9}.skip{color:#515759;background:#eee}.ask,.later{background:#fff0d2;color:#864600}.stop{color:#a22b21;background:#ffe4e1}
+#note{margin:14px 0;padding:10px 14px;background:#f4f6f6;border-left:3px solid #d1922c}summary{cursor:pointer;font-size:15px;font-weight:700}details{margin-top:16px}details p{margin:8px 0}a{color:var(--green)}footer{padding-top:0}#answers{display:none}
+@media(max-width:840px){.columns{grid-template-columns:1fr}main,header div,footer{padding:16px}aside,article{padding:15px}.row{grid-template-columns:68px auto}.tag{font-size:11px}.tabs button{flex:auto}.actions button{flex:auto}select,input{font-size:16px}}
+@media print{body{background:white;font-size:11pt}.tabs,aside,details,header,.lead,.actions,footer,#stage{display:none}main,article{padding:0;border:none}.columns{display:block}.row{padding:7px 0}.row p{font-size:10pt}.tag{color:black}.row b:before{content:"☐  "}#answers{display:block;font-size:10pt;margin:10px 0} @page{size:A4;margin:16mm}}
+</style></head><body>
+<header><div><strong class="brand">Ruhsat<span>360</span></strong><small>PLANLI ALANLAR &nbsp; / &nbsp; RG 33470 &nbsp; · &nbsp; 24.12.2026</small></div></header>
+<main><div class="lead"><h1>İmar evrak kontrolü</h1><p>İşlemi seçin, koşulları doğrulayın ve ofis listenizi indirin. Bilinmeyen koşullar teyide kalır.</p></div>
+<nav id="tabs" class="tabs" aria-label="İşlem"></nav><div class="columns">
+<aside><div class="top"><h2>Dosya koşulları</h2><button id="clear">Sıfırla</button></div>
+<label>İşlem / eklerin sunum tarihi<input type="date" id="day" min="2026-12-24" value="2026-12-26" required></label>
+<label>Belge düzenleme tarihi (isteğe bağlı)<input type="date" id="issue" min="2026-12-24"></label>
+<p>Boşsa aynı tarih esas alınır. Bu tarihler ilk ruhsat tarihi değildir. Geçiş dosyalarını idareyle doğrulayın. Tarih veya işlem değiştiğinde koşullar sıfırlanır.</p>
+<div id="questions"></div>
+<p>Her hizmet veya müellif için koşulları ayrı değerlendirin. Seçimler kaydedilmez.</p></aside>
+<article><div id="meta" aria-live="polite"></div><h2 id="title"></h2><p id="stage"></p>
+<div class="actions" id="actions"><button id="html" class="primary">HTML şablonu indir</button><button id="print">Yazdır / PDF</button><button id="json">JSON indir</button></div>
+<p class="tip" id="note"></p><p id="answers"></p><div id="rows"></div></article></div>
+<details><summary>Yürürlük ve istisna rehberi</summary>
+<p><b>24.12.2026</b> · Tanımlar, güçlendirme, sanayi asma katı, gaz, tadilat, ruhsat dışı işler ve yangın raporu sınırı. Geçici 3/10 kaldırıldı. <b>25.12.2026</b> · Ayrı BEP değişikliği.</p>
+<p><b>01.01.2027</b> · PAİY 57/2-b enerji eklerine açıkça atıf yapar. BEP ön hesap yükümlülüğü daha eski olabilir. İskânda 64/1 ve BEP 27/B kapsamını birlikte araştırın. Önceki kamu yapım ihalesi istisnası doğrudan 27/B içindir.</p>
+<p><b>01.07.2027</b> · İdarenin EK-9 ve EK-10 sürümleri değişir. <b>01.01.2028</b> · Yeni EK-1 Form-1 ve sınırlı sigorta yükümlülüğü başlar.</p>
+<p><b>Sigorta</b> · 57/2-ç kapsamındaki mimari işler için belediye nüfusu, kullanım ve özel kanun istisnaları incelenir. 6-c/ç statik için zemin hariç 8–15 ve 15 üzeri kat, 7-c/ç mekanik için konutlarda 30,50 m üzeri, tüm binalarda 51,50 m üzeri ve umuma açık binalarda 2.000 / 30.000 m² üzeri ilgili bentler kontrol edilir. Uzmanlık koşullarını asıl metinden doğrulayın.</p>
+<p><b>BEP</b> · m.2/2 kapsamında örneğin 50 m² altı yapılar, üretim yapılan sanayi alanı binaları ve belirli depolar hariçtir. EKB için m.25/9 ayrıca incelenir. Örneğin mücavir alan dışında ve 1.000 m² altındaki binalarda iki koşul birlikte aranır.</p>
+</details>
+<details><summary>Ruhsat360’a aktarma ve kaynaklar</summary>
+<p>HTML şablonunu indirip Evrak Şablonları → Şablon Yükle bölümünden seçin. Bu sayfanın kendisini yüklemeyin. Çıktı seçili tarih ve koşulların sabit kopyasıdır. JSON teknik inceleme içindir. Dosya yüklemek yeni bir ofis şablonu oluşturur. Kontrol yaparken yükleme gerekmez.</p>
+<p>PAİY madde numaraları ana metni, “Değ.” değişiklik yönetmeliğini, BEP Binalarda Enerji Performansı Yönetmeliğini ifade eder. Liste başvuruya özel inceleme içindir. Resmî form ve belediye kararı yerine geçmez.</p>
+<p><a href="https://resmigazete.gov.tr/eskiler/2026/12/20261224-2.htm">Değişiklik</a> · <a href="https://resmigazete.gov.tr/eskiler/2026/12/20261224-2-1.pdf">Resmî formlar</a> · <a href="https://www.mevzuat.gov.tr/anasayfa/MevzuatFihristDetayIframe?MevzuatNo=23722&amp;MevzuatTertip=5&amp;MevzuatTur=7">PAİY</a> · <a href="https://www.mevzuat.gov.tr/anasayfa/MevzuatFihristDetayIframe?MevzuatNo=13594&amp;MevzuatTertip=5&amp;MevzuatTur=7">BEP</a> · <a href="https://www.resmigazete.gov.tr/eskiler/2026/12/20261225-2.htm">25 Aralık değişikliği</a></p></details></main>
+<footer>Ruhsat360 &nbsp; / &nbsp; 26.12.2026 itibarıyla yayımlanan hükümler · Çevrimdışı ön inceleme · Dosya veya proje verisi okunmaz.</footer>
+<script>
+const services = {
+  ruhsat: ["Yapı ruhsatı","Parsel ve yetki","Proje ve ekler","Denetim ve müellifler","Başvuru","Ruhsat kontrolü"],
+  yeniden: ["Yeniden ruhsat","Hükümsüzlük ve seviye","Uygulanacak mevzuat","Proje farkları","Başvuru","Ruhsat kontrolü"],
+  yenileme: ["Ruhsat yenileme","Başlama ve süre","Önceki yenilemeler","Dosya ve başvuru","Yeni sürenin kontrolü"],
+  tadilat: ["Esaslı tadilat","Ruhsat gerekliliği","Plan ve güvenlik","Muvafakat ve revizyon","Başvuru","Tadilat ruhsatı kontrolü"],
+  iskan: ["İskân","Tamamlanma ve kapsam","Rapor ve ekler","Başvuru","İdare incelemesi","Kullanma izni kontrolü"]
+};
+const A="2026-12-24", B="2027-01-01", C="2027-07-01", D="2028-01-01";
+const names={doc:"Dosya",check:"Kontrol",ask:"Teyit",skip:"Aranmaz",out:"İdare",later:"Takip",stop:"Yönlendir"};
+const valid=s=>typeof s==="string" && /^[1-9]\d{3}-\d\d-\d\d$/.test(s) && !isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+const tr=s=>s.split("-").reverse().join(".");
+const esc=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+function evaluate(k,day,issue,values={}) {
+  if (!Object.hasOwn(services,k)||!valid(day)||!valid(issue)||issue<day) throw Error("İşlem ve düzenleme tarihlerini kontrol edin. Düzenleme daha erken olamaz.");
+  if (day<A) throw Error("24.12.2026 öncesi kapsam dışı. Eski dosyayı o günkü metinle inceleyin.");
+  const rows=[],fields=[];
+  const put=(id,status,title,detail,law)=>rows.push({id,status,title,detail,law});
+  const result=()=>({k,day,issue,rows,fields,stages:services[k].slice(1),title:services[k][0]});
+  const q=(id,label,choices={y:"Evet",n:"Hayır"})=>{
+    const value=Object.hasOwn(choices,values[id])?values[id]:"";
+    fields.push({id,label,choices,value});return value;
+  };
+  const conditional=(id,v,title,yes,no,law,status="doc")=>put(id,v==="y"?status:v==="n"?"skip":"ask",title,v==="y"?yes:v==="n"?no:yes+" "+no,law);
+  if ([B,C,D,"2026-12-25"].some(d=>day<d&&d<=issue))
+    put("cross","ask","İşlem tarihleri farklı dönemlerde","Başvuru ile düzenleme arasındaki değişikliği idareyle teyit edin. Ekler için işlem, form ve sigorta için düzenleme tarihi önizlendi. Geçiş hakkı varsayılmadı.","Değ. 12 · BEP 5");
+  if(k==="iskan"){
+    const done=q("done","Kullanma izni kapsamı",{full:"Tam",part:"Kısmi"});
+    put("scope",done==="full"?"check":"ask","Tamamlanma ve ortak alanlar",done==="full"?"Yapının ruhsat ve eklerine göre tamamlandığını doğrulayın.":"Kısmi izinde ilgili ortak alanlar bitmiş ve kullanılabilir olmalı. Yapıda mevzuata aykırılık bulunmamalı.","64/1,5 · 54/12");
+    put("expire","check","Süre dolmuşsa","Süresinde uygun tamamlanıp izni gecikmiş yapıda denetim raporu, dosya ve yerinde idare tespitiyle yeniden ruhsatsız izin yolunu inceleyin.","54/7 · 64/6");
+    put("form","doc","Mal sahibi başvurusu","Dilekçe veya idarenin matbu formundan biri.","64/1 · 65/1");
+    put("report","doc","Fenni mesul veya yapı denetim raporları","Projelere uygunluk, malzeme, fen ve sağlık koşullarını denetleyin.","64/1 · 65/1");
+    put("photo","doc","Yapı fotoğrafları","İzne konu yapıyla ve kapsamla eşleştirin.","64/1");
+    const bep=q("bep","Bina BEP Yönetmeliği kapsamında mı?");
+    const exempt=bep==="n"?"y":q("exempt","EKB istisnası doğrulandı mı? (BEP 25/9)");
+    conditional("ekb",exempt==="y"?"n":exempt==="n"&&bep==="y"?"y":"","Enerji Kimlik Belgesi (EKB)","Kapsamdaysa yetkili düzenleyicinin geçerli belgesini kontrol edin.","BEP dışında veya m.25/9 istisnasında zorunlu tutulmaz. Dayanağı doğrulayın.","64/1 · BEP 2, 25/9");
+    if(issue>=B){
+      const size=q("size","Yapı inşaat alanı",{low:"10.000 m² altı",high:"10.000 m² ve üzeri"});
+      const permit=q("permit","BEP 27/B bakımından 01.01.2027’den itibaren ruhsat alacak bina mı?");
+      const publicBid=q("bid","Kamu yapım işi için 01.01.2027 öncesi ihale kararı veya ihale tarihi alınmış mı?");
+      const ministry=q("ministry","PAİY 64/1 için Bakanlıkça belirlenmiş proje kapsamı",{y:"Kapsamda",n:"Kapsam dışında"});
+      const rule=bep==="n"||size==="low"||permit==="n"||publicBid==="y"?"n":bep==="y"&&size==="high"&&permit==="y"&&publicBid==="n"?"y":"";
+      const why=publicBid==="y"?"Önceki kamu ihalesi nedeniyle BEP 27/B uygulanmaz. ":rule==="n"?"BEP 27/B ölçütleri birlikte sağlanmıyor. ":rule==="y"?"BEP 27/B ölçütleri sağlanıyor. ":"BEP kapsamını, 01.01.2027’den itibaren ruhsat alacak binalarda ≥10.000 m² yapı inşaat alanını ve bu tarihten önceki kamu yapım ihalesi karar veya tarih istisnasını teyit edin. ";
+      const conflict=(rule==="y"&&(ministry==="n"||exempt==="y"))||(ministry==="y"&&(publicBid==="y"||bep==="n"))||day<B;
+      const status=conflict?"ask":rule==="y"||ministry==="y"?"doc":rule==="n"&&ministry==="n"?"skip":"ask";
+      put("lca",status,"Bina yaşam döngüsü analizi",why+(status==="skip"?"Ayrıca Bakanlık kapsamı dışında.":(conflict?"Geçişi veya çelişen kapsamları idareyle çözün. ":"")+(ministry==="y"?"Bakanlık kapsamı seçildi. ":"")+"BEP 27/B uygulanıyorsa EKB uzmanının BEP-TR belgesi izin aşamasında EKB ile sunulur. PAİY kapsamını ayrıca kontrol edin."),"64/1 · BEP 27/B, geç.8");
+    }
+    conditional("fire",q("fire","Yangın mevzuatında bu yapı için itfaiye raporu öngörülüyor mu?"),"Yangın güvenlik raporu","Yalnız açık hüküm varsa dayanağını işleyin ve ilgili raporu izleyin.","Genel iskân eki olarak talep etmeyin.","65/7");
+    put("no","skip","Tekrar ve ek belge talepleri","İdaredeki, değişmediği beyan edilen kayıtlı veya elektronik erişilen belgeleri tekrar istemeyin. Numarataj, kanal bağlantısı, doğalgaz uygunluğu, sığınak raporu, faturalar ve borçsuzluk yazıları genel ek değildir.","65/2–8");
+    put("inside","check","İç mekân projesi","Terminal, 300 yatak üzeri hastane ve 30.000 m² üzeri AVM için ilgili iç mekân projesinin izin öncesi sunumunu inceleyin.","57/2-c");
+    put("f18","out","PAİY EK-9 · Yapı kullanma izin belgesi",issue>=C?"Yeni Form-18. İlk ve son ruhsat, EKB, kullanım kapsamı ve onay bilgilerini karşılaştırın.":"İşlemde geçerli önceki sürüm. Yeni Form-18 henüz uygulanmaz.","4 · 64 · Değ. 11–12");
+    return result();
+  }
+  const renew=k==="yenileme",re=k==="yeniden",mod=k==="tadilat";
+  if(renew||re){
+    put("timeline","check","Ruhsat ve süre çizelgesi","İlk ve son ruhsat, fiili başlangıç, tamamlanma, başvuru kaydı ve durdurma kararlarını inceleyin. Sonraki ruhsat işlemi beş yılı yeniden başlatır. Durdurma ve talebe bağlı ek süreleri değerlendirin.","4 · 54/2–6");
+    const route=q("route","Dosyada doğrulanan durum",{late:"İki yılda başlanmadı, ruhsat hükümsüz",expired:"Süresinde başlandı, beş yılda bitmedi, yenilenmedi ve hükümsüz",timely:"İki yılda başlandı, beş yılda bitmeyecek, başvuru süresinde",finished:"Uygun tamamlandı, yalnız iskân gecikti"});
+    if((route && route!=="timely" && renew) || (route==="timely" && re) || route==="finished"){
+      put("reroute","stop","Hizmet seçimini değiştirin",route==="finished"?"İskânı inceleyin. Denetim raporu ve idarenin dosya ve saha tespitiyle yeniden ruhsat gerekmeyebilir.":renew?"Hükümsüz ruhsat için yeniden ruhsatı inceleyin.":"Süresinde başvuru için ruhsat yenilemeyi inceleyin.","4 · 54/2–7");return result();
+    }
+    if(!route)put("pending","ask","İşlem türünü doğrulayın",renew?"İlk iki yılda başlangıç, beş yılda tamamlanamayacak iş ve süresinde başvuru gerekir.":"İki yılda başlanmama veya zamanında başlanıp beş yılda bitmeme ve yenilememe nedeniyle hükümsüzlük aranır. Tamamlanmışsa m.54/7’yi inceleyin.","4 · 54");
+    if(renew){
+      const count=q("count","Önceki süre yenilemeleri",{ok:"0 veya 1",limit:"2 veya daha fazla"});
+      if(count==="limit"){put("limit","stop","Olağan yenileme sınırına ulaşıldı","Üçüncü süre yenilemesini oluşturmayın. Durumu ve ek süreleri idareyle inceleyin.","54/3,6");return result()}
+      put("rule",count?"check":"ask","İlk ruhsat hükümleri","Süre için en çok iki yenileme. Başvuru zamanında ise idarenin işlem tarihi gecikse de ilk ruhsatın plan ve mevzuatıyla beş yıllık uzatmayı izleyin.","54/3");
+      put("consent","skip","Bütün maliklerin muvafakati","Yalnız süre uzatımı için tüm maliklerin onayını şart koşmayın. Proje değişiyorsa tadilat incelemesi yapın.","55/10");
+    }else{
+      put("level","out","Seviye ve plan kontrolü","Uzatma başvurusu yoksa bitimden itibaren en geç 30 günde idare tespitini izleyin. Kamulaştırma, plan değişikliği ve özel plan hükümlerini ayrı inceleyin.","54/4,8–9");
+      if(route!=="expired")put("newplan",route?"check":"ask","İki yıl içinde başlanmadıysa","Güncel plan ve mevzuat esas alınır. Yürürlükteki proje setini karşılaştırın.","54/5");
+      if(route!=="late")put("mix",route?"check":"ask","Süresinde başlanmışsa","Yangın, deprem, ısı ve su yalıtımı, çevre ve enerji verimliliği için güncel tedbirler, diğerleri için ruhsat dönemi. BEP özel kuralını ayrıca değerlendirin.","54/5");
+    }
+  }
+  let strengthening=false;
+  if(mod){
+    const kind=q("kind","Müdahale türü",{major:"Esaslı veya ilave",simple:"Basit tamir veya m.59/1 uygulaması",room:"İç mekân projesi veya mahal listesi",roof:"Çatı piyesi önü teras",strength:"Yalnız güçlendirme · m.55/17 koşulları sağlandı"});
+    strengthening=kind==="strength";
+    if(!kind||kind==="simple"||kind==="room")put("minor","check","Ruhsat kapsamını ayırın","Basit tamirleri ve m.59/1’de sayılan işleri güvenlik, görsel uyum, mevzuat ve kullanım yönünden ayırın. İç mekân tasarım projesi değişikliği ile taşıyıcıya ve yangın güvenliğine etkisiz mahal listesi değişikliği için ruhsat aranmaz.","59/1");
+    if(!kind||kind==="roof")put("roof","check","Çatı terası için izin yolu","Yalnız tek bağımsız bölümlü müstakil konutlardan oluşan parsel, KMK muvafakati, her evde benzer ve bütünlüklü uygulama, fen ve can güvenliği, taşıyıcı ve yangın tedbirleri, parsel sınırı. Amaç değişmez. Terasın en çok %40’ı, mahya aşılmaz, parapetten ≥1 m, drenaj, eğime uyumlu hafif sökülebilir üst ve hareketli cam yanlar. Yeni kapalı alan veya piyes yok. Proje, fenni mesuliyet taahhüdü ve idare izni gerekir.","59/4 ve c");
+    if(["simple","room","roof"].includes(kind)){
+      const ok=q("minorok","Seçilen m.59 yolunun tüm koşulları doğrulandı mı?");
+      put("exception","stop",ok==="y"?"Ruhsat dışı işlem":"Sınıflandırmayı teyit edin",ok==="y"?(kind==="roof"?"Projeler ve taahhütname ile idare iznini alın.":"Ruhsat listesi uygulanmaz. Diğer izinleri kontrol edin."):"Koşullar belirsiz veya eksik. İdare incelemesi sonrası gerekiyorsa esaslı tadilatı seçin.","59");return result();
+    }
+    if(!kind)put("filter","ask","Önce m.59 istisnalarını eleyin","Aşağıdaki olağan akış sadece esaslı iş doğrulanırsa geçerlidir. Salt güçlendirmede 55/17’nin sınırlı ek listesini inceleyin.","55/17 · 59");
+    put("repeal","check","Geçici 3/10 kaldırıldı","Eski geçiş yolunu kullanmayın. İlave ve esaslı müdahalede ruhsatı inceleyin.","Değ. 5,9");
+    if(strengthening){
+      put("strength","doc","Salt güçlendirme dosyası","İlk ruhsata uygunluk ve başka esaslı müdahale olmaması halinde beşte dört karar, mülkiyet kontrolü, statik proje, zorunlu kesit ötesi mimari değişiklik varsa mimari proje, müteahhit, şef ve denetim veya fenni mesuliyet belgeleri. Deprem yönetmeliği hariç ilk ruhsat rejimini m.58 ile birlikte teyit edin.","55/17");
+    }else{
+      put("safety","check","İmar planı ve iki mevzuat tarihi","Plan uygunluğunu ve m.55/16 istisnasını kontrol edin. Yangın ve depremde güncel hükümleri, diğer konularda ruhsat tarihini esas alın. BEP özel düzenlemesini ayrıca inceleyin.","58/1 · 55/16");
+      put("redraw","doc","Revize mimari proje","Statik veya tesisat esasları etkileniyorsa ilgili belgeleri revize edin. Beş takım, imza, mühür ve sayısal usulü doğrulayın. Proje tarihleri ve müellifleri ruhsata işlenir.","58/2–4 · 57/30");
+    }
+    put("border","check","Dıştan veya kapalı çıkma altı güçlendirme","Parseli aşmayın ve ilave kullanım alanı üretmeyin.","5/35");
+  }
+  put("apply","doc",services[k][0]+" başvurusu",renew?"Süre uzatımı talebi ve tarihli başvuru kaydı. İlk ve son ruhsat ile onaylı projeleri dosyadan karşılaştırın.":"Malik veya yetkili vekilin dilekçesi. Önceki onayların geçerliliğini ve işlem kapsamını denetleyin.","54–55 · 57/13");
+  if(!renew&&!strengthening){
+    put("parcel",re?"check":"doc","Parsel hazırlığı","İmar durumu talebinde aplikasyon krokisi ve mülkiyet bilgileri. TAKBİS erişimi varsa tapu sureti istemeyin. Yoksa tapu tescil belgesinin tam teslimden en çok bir ay önce alınmasını veya geçerli ikameyi kontrol edin.","55/2–3,14–15");
+    put("zoning","out","İmar durumu, jeolojik veri, yol ve kanal kotu","Kanal kotu yokluğu tek başına engel oluşturmaz. Temel üstü vizesine kadar izleyin. Numaratajı idare sağlar.","55/4–7 · 57/16");
+    put("owners","check","Malik muvafakati","Blok ve bağımsız bölüm istisnalarını, ortak alan, pay ve taşıyıcı etkilerini ayrı değerlendirin.","55/8–9");
+  }
+  const set=k==="ruhsat"?"y":strengthening?"n":q("set","Bu işlemde ilgili proje ekleri yeniden sunulacak mı?");
+  if(set!=="n"){
+    const st=set==="y"?"check":"ask";
+    if(!mod)put("projects",st,"Proje seti","Sunum gerekiyorsa mimari proje, zemin ve temel etüdü, statik, mekanik, elektrik projeleri ile mahal listelerini kapsamına göre kontrol edin.","57/2,6–9,29");
+    put("copies",st,"Denetim ve sunum","4708 kapsamındaysa uygun görüşü doğrulayın. Beş basılı takım ve elektronik sunum esasını, m.57/30 otomasyon istisnasını inceleyin.","57/11–12,30");
+    put("insulation",st,"Isı ve su yalıtımı","Proje veya raporun ilgili sürümünü eşleştirin.","57/2-b");
+    put("noise",st,"Gürültüye karşı korunma","Yapıya uygun akustik proje veya raporu kontrol edin.","57/2-b");
+    conditional("lift",q("lift","Asansör avan projesi gerekiyor mu?"),"Asansör avan projesi","Asansör gereği varsa avan projeyi ekleyin.","Koşul yoksa bu ek aranmaz.","57/2-b",set==="y"?"doc":"ask");
+    conditional("land",q("land","İdare peyzaj projesi istiyor mu?"),"Peyzaj projesi","İdare istediyse ruhsat onayından sonraki bir ay içinde sunum ve onayı takip edin. Ön şart yapmayın.","İdare istemiyorsa bu bentten talep etmeyin.","57/2-b,15","later");
+    put("industry","check","Sanayide iki kotlu giriş varsa","Topoğrafya, ayrı giriş ve çıkışlar, bağlantı ve kot geçişi bulunmaması ile her asma katın kendi bölümüne bağlılığını doğrulayın.","28/8");
+  }else put("noSet","check","Sınırlı dosya","Standart ekleri topluca yeniden istemeyin. Değişen belge ve özel hüküm varsa ayrıca inceleyin.","54–55 · 57");
+  if((re||mod)&&issue>="2026-12-25"){
+    const energy=q("energy","Başlanmış veya bitmiş binada enerji yönünden esaslı tadilat var mı?",{y:"Var",n:"Yok",na:"Henüz başlanmadı"});
+    if(energy!=="na")put("energy","ask","BEP için ayrı tarih incelemesi",(!re||energy!=="n"?"Esaslı tadilatta NSEB için ilk ruhsat, diğer BEP konuları için tadilat veya yeniden ruhsat tarihi. ":"")+(energy!=="y"&&re?"Enerji bakımından esaslı değişikliksiz yeniden ruhsatta bu binalar için ilk ruhsatın BEP hükümleri. ":"")+"PAİY ile birlikte uygulanacak sürümü idareyle teyit edin.","BEP 5/1 · RG 25.12.2026");
+  }
+  const pub=q("pub","Yapı 3194 sayılı Kanun m.26 kapsamında mı?");
+  if(day>=B)put("bepRef",set==="n"?"ask":"check","BEP eklerinin açık atfı","Bu işleme uygulanacak BEP sürümünün ruhsat projeleriyle birlikte istediği belgeleri belirleyin. Eski onaylı eklerin tekrarını varsaymayın.","57/2-b · Değ. 4,12");
+  if(set!=="n"){
+    const bep=q("bep","Uygulanacak BEP sürümü ve kapsamı ön hesap formunu gerektiriyor mu?");
+    const avan=pub==="n"?"n":q("avan","Ruhsat m.26 uyarınca avan projeye mi dayanıyor?");
+    const ex=pub==="y"&&avan==="y";
+    const v=ex||bep==="n"?"n":bep==="y"&&avan==="n"&&set==="y"?"y":"";
+    conditional("pre",v,"BEP EK-10 · Ön Hesap Sonuç Formu","BEP kapsamı ve proje sunumu gerektiriyorsa yetkili EKB uzmanından BEP-TR formunu alın. m.26 avan proje istisnasını ayırın.",ex?"m.26 avan proje istisnası.":"Kapsam veya uygulanacak sürüm gerektirmiyorsa istenmez.","BEP 2, 5/2");
+  }
+  if(!renew||set!=="n"){
+    const gas=q("gas","Merkezi ısıtma zorunlu konutta malik, başvuruda pişirme için doğalgaz istedi mi?");
+    conditional("gas",gas,"Pişirme gazı tesisatı","Merkezi ısıtma zorunlu konutta malik başvuruda pişirme için gaz isterse tüm bağımsız bölümlerde girişteki sayaca kadar projelendirme ve yapımı kontrol edin.","Koşullar birlikte sağlanmazsa bu bent zorunluluk getirmez.","57/7-b","check");
+  }
+  const authors=k==="ruhsat"?"y":q("authors","Bu işlemde proje müellifliği ve taahhüt aşaması var mı?");
+  if(authors!=="n")put("f1",authors==="y"?"doc":"ask","EK-1 Form-1 · Müellif taahhüdü", (issue>=D?"Yeni metni kullanın. Poliçe alanı yalnız sigorta yükümlüsü için.":"Önceki geçerli sürümü kullanın. 2028 metnini öne çekmeyin.")+" Diğer sorumluların ilgili sicil beyanlarını ayrıca kontrol edin.","57/20 · Değ. 10,12");
+  if(issue>=D){
+    const covered=q("covered","m.57/31 kapsamındaki hizmet var mı?",{y:"Var",n:"Yok"});
+    const inst=pub==="n"||covered==="n"?"n":q("inst","İlgili hizmeti kurum kendisi mi üstlendi?");
+    const exempt=pub==="y"&&inst==="y";
+    const v=covered==="n"||exempt?"n":covered==="y"&&inst==="n"?"y":"";
+    conditional("policy",v,"Mesleki sorumluluk sigortası","Mimari 57/2-ç, statik 57/6-c ve ç, mekanik 57/7-c ve ç hizmetlerini ayrı inceleyin. m.26 ve kurumun üstlenmesi birlikte değilse kapsamdakinin poliçesini, Bakanlık teminatını ve ilgili Form-1 numarasını doğrulayın.",exempt?"m.26 ve kurumun hizmeti üstlenmesi birlikte. Dış hizmeti ayrı değerlendirin.":"Bu bentler dışında m.57/31 poliçesi aranmaz.","57/31 · Değ. 4,12");
+  }
+  put("f19","out","PAİY EK-10 · Yapı ruhsatı",issue>=C?"Yeni Form-19. Veriliş amacı, ilk ruhsat, enerji ve emisyon sınıfları, müellif ve geçerlilik bilgilerini kontrol edin.":"Düzenleme tarihindeki önceki sürümü kontrol edin. Yeni Form-19 henüz uygulanmaz.","4 · Değ. 11–12");
+  return result();
+}
+function body(r){
+  const stopped=r.rows.some(x=>x.status==="stop");
+  const header='<p><strong>RUHSAT360 &nbsp; / &nbsp; PAİY &nbsp; · &nbsp; 33470</strong></p><h2>'+r.title+' · '+(stopped?'Ön inceleme':'Ofis kontrol listesi')+'</h2><p>[PROJE ADI] · [İL] / [İLÇE] / [MAHALLE] · Ada [ADA] / Parsel [PARSEL]</p><p>İşlem '+tr(r.day)+' &nbsp; · &nbsp; Düzenleme '+tr(r.issue)+' &nbsp; · &nbsp; Kontrol [TARİH]</p>';
+  const info='<p><em>Ön değerlendirme · 26.12.2026 bilgi kesiti. Teyit satırlarını sonuçlandırın. İdare çıktısı ve iç kontroller başvuru eklerine dönüştürülmez.</em></p>';
+  const rows=r.rows.map(x=>'<p style="break-inside:avoid">☐ <b>'+names[x.status]+' · '+esc(x.title)+'</b><br>'+esc(x.detail)+' <small>('+esc(x.law)+')</small></p>').join('');
+  const chosen=r.fields.filter(f=>f.value).map(f=>esc(f.label)+' — '+esc(f.choices[f.value])).join('<br>');
+  return header+info+rows+(chosen?'<h3>Seçilen koşullar</h3><p>'+chosen+'</p>':'')+'<p>İdare teyidi / dayanak ..............................................</p><p>İnceleyen .................................. &nbsp; Tarih ..........................</p>';
+}
+function documentHTML(r){
+  return '<!doctype html><html lang="tr"><meta charset="utf-8"><title>'+r.title+' · '+r.day+'</title><style>body{font:15px/1.45 system-ui;color:#162e37;margin:32px auto;padding:0 18px;max-width:760px}small,b{color:#075e52} @page{size:A4;margin:16mm} @media print{body{font:10pt/1.3 Arial;margin:0;padding:0}h3{break-after:avoid}p{margin:8pt 0}}</style><body>'+body(r)+'</body></html>';
+}
+function service(k){
+  const id="paiy-33470-"+k;
+  return {id,name:services[k][0]+" · PAİY 33470",stages:services[k].slice(1).map((name,i)=>({id:id+"-"+(i+1),name}))};
+}
+function template(r){
+  return {title:r.title+" · PAİY "+tr(r.day)+" / "+tr(r.issue),description:"Ofis kontrolü · RG 33470 · koşulları belge içinde doğrulayın",body:body(r)};
+}
+const $=id=>document.getElementById(id);
+const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const initial=valid(today)&&today>=A?today:"2026-12-26";
+$("day").value=initial;
+let k="ruhsat",v={},r;
+function paint(){
+  const active=document.activeElement?.id;
+  try{r=evaluate(k,$("day").value,$("issue").value||$("day").value,v)}
+  catch(e){r=null;$("rows").replaceChildren();$("meta").textContent="Tarih kontrolü";$("title").textContent=e.message;for(const id of ["questions","answers","stage","note"])$(id).replaceChildren();$("actions").style.display="none";return}
+  const stop=r.rows.some(x=>x.status==="stop");
+  $("actions").style.display="flex";$("html").disabled=stop;$("json").disabled=stop;
+  $("questions").innerHTML=r.fields.map(f=>'<label>'+esc(f.label)+'<select id="q-'+f.id+'" data-key="'+f.id+'"><option value="">Teyit edilecek</option>'+Object.entries(f.choices).map(([id,s])=>'<option value="'+id+'" '+(f.value===id?'selected':'')+'>'+esc(s)+'</option>').join("")+'</select></label>').join("");
+  v=Object.fromEntries(r.fields.map(f=>[f.id,f.value]));
+  if(active?.startsWith("q-"))$(active)?.focus({preventScroll:true});
+  $("answers").textContent=r.fields.filter(f=>f.value).map(f=>f.label+" — "+f.choices[f.value]).join(" · ");
+  $("meta").textContent="İşlem "+tr(r.day)+"   /   Düzenleme "+tr(r.issue);
+  $("title").textContent=r.title+(stop?" · Ön inceleme":" · Kontrol listesi");
+  $("stage").textContent=stop?"":r.stages.join(" → ");
+  const n=r.rows.filter(x=>x.status==="ask").length;
+  $("note").textContent=stop?"Bu seçim için olağan dosya üretilmedi. Yönlendirme satırını izleyin.":n+" teyit satırı · 26.12.2026 bilgi kesiti. İç kontroller ve idare çıktıları başvuru eki sayılmaz.";
+  $("rows").innerHTML=r.rows.map(x=>'<div class="row" id="r-'+x.id+'"><span class="tag '+x.status+'">'+names[x.status]+'</span><div><b>'+esc(x.title)+'</b><p>'+esc(x.detail)+'</p><small>'+esc(x.law)+'</small></div></div>').join("");
+}
+function switchTo(key){
+  k=key;v={};
+  for(const btn of $("tabs").children){const on=btn.dataset.k===k;btn.classList.toggle("active",on);btn.setAttribute("aria-pressed",String(on))}
+  paint();
+}
+for(const [key,s] of Object.entries(services)){const b=document.createElement("button");b.dataset.k=key;b.textContent=s[0];b.onclick=()=>switchTo(key);$("tabs").append(b)}
+$("questions").onchange=e=>{v[e.target.dataset.key]=e.target.value;paint()};
+$("day").oninput=$("issue").oninput=()=>{v={};paint()};
+$("clear").onclick=()=>{$("day").value=initial;$("issue").value="";switchTo(k)};
+function download(ext){
+  if(!r||r.rows.some(x=>x.status==="stop"))return;
+  const html=ext==="html",item=html?documentHTML(r):JSON.stringify({version:"PAIY-33470.1",serviceType:service(k),docTemplate:template(r),review:r},null,2);
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([item],{type:html?"text/html;charset=utf-8":"application/json"}));a.download="PAIY_"+k+"_"+r.day+"_"+r.issue+"."+ext;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+$("print").onclick=()=>window.print();$("html").onclick=()=>download("html");$("json").onclick=()=>download("json");
+switchTo(k);
+</script></body></html>
