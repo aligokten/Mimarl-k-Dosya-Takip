@@ -1,0 +1,112 @@
+name: PAİY 33470 web doğrulaması
+on:
+  push:
+    branches: [paiy-33470-ci]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: TypeScript
+        id: types
+        run: npm run typecheck
+      - name: Vite
+        if: "${{ !cancelled() }}"
+        run: |
+          npm run build
+          cmp public/Ruhsat360_PAIY.html dist/Ruhsat360_PAIY.html
+      - name: Chrome desktop and mobile
+        if: "${{ !cancelled() }}"
+        run: |
+          python3 -m pip install playwright==1.55.0
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json
+          with sync_playwright() as pw:
+           b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
+           p=b.new_page(viewport={'width':1240,'height':820},accept_downloads=True)
+           err=[];p.on('pageerror',lambda e:err.append(str(e)))
+           p.goto(Path('dist/Ruhsat360_PAIY.html').resolve().as_uri())
+           p.set_default_timeout(3000)
+           p.screenshot(path='screen.png')
+           for v in [1240,390,320]:
+            p.set_viewport_size({'width':v,'height':810})
+            for k in ['ruhsat','yenileme','yeniden','tadilat','iskan']:
+             p.click(f'[data-k={k}]')
+             p.fill('#day','2028-01-01')
+             assert p.evaluate('document.documentElement.scrollWidth<=innerWidth'),(v,k)
+             assert p.locator('.row').count()>5
+             assert p.is_visible('#r-policy')==(k!='iskan')
+           p.select_option('#q-bep','y');p.select_option('#q-size','high');p.select_option('#q-permit','y');p.select_option('#q-bid','n')
+           assert p.inner_text('#r-lca .tag')=='Dosya'
+           for ext in ['html','json']:
+            with p.expect_download() as item:p.click('#'+ext)
+            data=item.value.path().read_text()
+            if ext=='json':assert json.loads(data)['review']['k']=='iskan'
+            else:assert '<script' not in data and '[PROJE ADI]' in data and '10.000 m² ve üzeri' in data
+           p.click('[data-k=tadilat]');p.select_option('#q-kind','roof');p.select_option('#q-minorok','y')
+           assert p.is_disabled('#html')
+           p.click('[data-k=yeniden]');p.select_option('#q-route','finished');assert p.is_disabled('#json')
+           p.fill('#day','2026-12-23');assert not p.is_visible('#html')
+           p.click('#clear');assert not p.is_disabled('#html')
+           assert len(err)==0,err
+           print("Chromium · 3 genişlik × 5 işlem, iki indirme, istisna, tarih ve sıfırlama geçti.")
+           b.close()
+          PY
+      - name: Firestore emulator only
+        if: "${{ !cancelled() }}"
+        run: |
+          npm install --no-save --ignore-scripts --legacy-peer-deps @firebase/rules-unit-testing@5.0.0
+          cat > paiy-test.mjs <<'JS'
+          import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
+          import {setDoc, getDoc, doc, collection, getDocs} from 'firebase/firestore';
+          import {stripTypeScriptTypes} from 'node:module';
+          import {readFileSync} from 'node:fs';
+          import {randomUUID} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8085');
+          const env=await initializeTestEnvironment({projectId:'demo-paiy-33470',firestore:{host:'127.0.0.1',port:8085,rules:readFileSync('firestore.rules','utf8')}});
+          try {
+            const existing={name:'Örnek',stages:[{id:'a',name:'Plan'}]};
+            const project={name:'Örnek',services:[{serviceTypeId:'st',completedStageIds:['a']}],documents:[{id:'a',name:'Plan'}]};
+            await env.withSecurityRulesDisabled(async ctx=>{
+              const db=ctx.firestore();
+              for(const [key,value] of Object.entries({'offices/test':{name:'Test',ownerUid:'owner',status:'ACTIVE'},'offices/test/members/owner':{uid:'owner',role:'ADMIN'},'offices/test/serviceTypes/st':existing,'offices/test/projects/p':project})){
+                await setDoc(doc(db,key),value);
+              }
+            });
+            const db=env.authenticatedContext('owner').firestore();
+            const text=readFileSync('src/data.ts','utf8');
+            const src=text.match(/export async function addServiceType\([^]*?\n\}/)[0].slice(7);
+            const ref=(col,id)=>doc(db,'offices','test',col,id);
+            const state={serviceTypes:[existing]};
+            const add=new Function("state","uid","officeDoc","setDoc",stripTypeScriptTypes(src)+';return addServiceType')(state,randomUUID,ref,setDoc);
+            const services=JSON.parse(readFileSync('src/paiy33470.json','utf8'));
+            for(const s of services) {await add(s.name,s.stages.map(x=>x.name));state.serviceTypes.push(s)}
+            const docs=await getDocs(collection(db,'offices/test/serviceTypes'));
+            assert.equal(docs.size,6);
+            assert.deepEqual((await getDoc(ref('projects','p'))).data(),project);
+            assert.deepEqual((await getDoc(ref('serviceTypes','st'))).data(),existing);
+            console.log("5 yeni hizmet, korunan eski hizmet ve proje");
+          }finally{await env.cleanup()}
+          JS
+          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-paiy-33470 "node paiy-test.mjs"
