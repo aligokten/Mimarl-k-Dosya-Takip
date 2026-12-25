@@ -1923,10 +1923,11 @@ export async function deleteTodo(id: string): Promise<void> {
 
 // ---- Hizmet türleri ----
 
-export async function addServiceType(name: string) {
+export async function addServiceType(name: string, stageNames: readonly string[] = []) {
   const id = uid();
   const order = state.serviceTypes.length;
-  await setDoc(officeDoc("serviceTypes", id), { name, order, stages: [] });
+  const stages = stageNames.map((stageName) => ({ id: uid(), name: stageName }));
+  await setDoc(officeDoc("serviceTypes", id), { name, order, stages });
 }
 export async function deleteServiceType(id: string) {
   await deleteDoc(officeDoc("serviceTypes", id));
