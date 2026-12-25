@@ -19,6 +19,16 @@ export default function Templates() {
         subtitle="Kendi matbu dilekçe ve taslaklarınızı yükleyin, verilerle doldurup PDF olarak kaydedin."
       />
 
+      <div className="rounded-2xl border border-emerald-600/30 p-5">
+        <a href="./Ruhsat360_PAIY.html" target="_blank" rel="noopener noreferrer"
+          className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+          PAİY · Tarih ve koşullara göre evrak listesi hazırla ↗
+        </a>
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          RG 33470 · Önizleme veri kaydetmez. İndirdiğiniz HTML dosyasını Şablon Yükle ile ekleyebilirsiniz.
+        </p>
+      </div>
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {templates.map((template) => (
           <div

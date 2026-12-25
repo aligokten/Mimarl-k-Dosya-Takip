@@ -1,3 +1,4 @@
+import paiyServices from "../paiy33470.json";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -292,6 +293,49 @@ function DriveSection() {
   );
 }
 
+function PaiyServices() {
+  const db = useApp();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [added, setAdded] = useState<string[]>([]);
+  if (!(db.office?.officeId || db.office?.id) || db.me?.role !== "ADMIN" || db.platformOfficePreview) return null;
+  return (
+    <details className="mt-4 rounded-xl border border-emerald-600/30 p-4 text-sm">
+      <summary className="cursor-pointer font-semibold">PAİY 33470 · Hazır hizmetler</summary>
+      <p className="my-2">Yalnız seçtiğiniz yeni hizmet ve aşamaları eklenir. Evrak listeleri için Evrak Şablonları bölümünü kullanın.</p>
+      {paiyServices.map((item) => {
+        const exists = added.includes(item.id) || db.serviceTypes.some(
+          (st) => st.name.trim().toLocaleLowerCase("tr") === item.name.toLocaleLowerCase("tr")
+        );
+        return (
+          <div key={item.id} className="my-3">
+            <strong>{item.name}</strong>
+            <p className="mb-2 text-xs">{item.stages.map((stage) => stage.name).join(" → ")}</p>
+            <button type="button" className={secondaryBtnCls} disabled={busy || exists}
+              onClick={async () => {
+                if (busy || exists || !window.confirm(item.name + " yeni hizmet olarak eklensin mi?")) return;
+                setBusy(true);
+                setMessage("");
+                try {
+                  await addServiceType(item.name, item.stages.map((stage) => stage.name));
+                  setAdded((prev) => [...prev, item.id]);
+                  setMessage(item.name + " eklendi.");
+                } catch {
+                  setMessage("Kayıt doğrulanamadı. Yeniden denemeden önce hizmetleri kontrol edin.");
+                } finally {
+                  setBusy(false);
+                }
+              }}>
+              {exists ? "Listede" : "Yeni hizmet ekle"}
+            </button>
+          </div>
+        );
+      })}
+      <p role="status">{message}</p>
+    </details>
+  );
+}
+
 function ServiceTypesSection() {
   const db = useApp();
 
@@ -304,6 +348,8 @@ function ServiceTypesSection() {
         Her hizmet türü için proje sürecinde takip edilecek aşamaları
         tanımlayın (ör. Mimari Proje, Akustik Rapor, Yapı Ruhsatı).
       </p>
+
+      <PaiyServices key={db.office?.officeId || db.office?.id} />
 
       <div className="mt-4 space-y-4">
         {[...db.serviceTypes]

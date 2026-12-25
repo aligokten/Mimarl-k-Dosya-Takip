@@ -1,0 +1,128 @@
+[
+  {
+    "id": "paiy-33470-ruhsat",
+    "name": "Yapı ruhsatı · PAİY 33470",
+    "stages": [
+      {
+        "id": "paiy-33470-ruhsat-1",
+        "name": "Parsel ve yetki"
+      },
+      {
+        "id": "paiy-33470-ruhsat-2",
+        "name": "Proje ve ekler"
+      },
+      {
+        "id": "paiy-33470-ruhsat-3",
+        "name": "Denetim ve müellifler"
+      },
+      {
+        "id": "paiy-33470-ruhsat-4",
+        "name": "Başvuru"
+      },
+      {
+        "id": "paiy-33470-ruhsat-5",
+        "name": "Ruhsat kontrolü"
+      }
+    ]
+  },
+  {
+    "id": "paiy-33470-yeniden",
+    "name": "Yeniden ruhsat · PAİY 33470",
+    "stages": [
+      {
+        "id": "paiy-33470-yeniden-1",
+        "name": "Hükümsüzlük ve seviye"
+      },
+      {
+        "id": "paiy-33470-yeniden-2",
+        "name": "Uygulanacak mevzuat"
+      },
+      {
+        "id": "paiy-33470-yeniden-3",
+        "name": "Proje farkları"
+      },
+      {
+        "id": "paiy-33470-yeniden-4",
+        "name": "Başvuru"
+      },
+      {
+        "id": "paiy-33470-yeniden-5",
+        "name": "Ruhsat kontrolü"
+      }
+    ]
+  },
+  {
+    "id": "paiy-33470-yenileme",
+    "name": "Ruhsat yenileme · PAİY 33470",
+    "stages": [
+      {
+        "id": "paiy-33470-yenileme-1",
+        "name": "Başlama ve süre"
+      },
+      {
+        "id": "paiy-33470-yenileme-2",
+        "name": "Önceki yenilemeler"
+      },
+      {
+        "id": "paiy-33470-yenileme-3",
+        "name": "Dosya ve başvuru"
+      },
+      {
+        "id": "paiy-33470-yenileme-4",
+        "name": "Yeni sürenin kontrolü"
+      }
+    ]
+  },
+  {
+    "id": "paiy-33470-tadilat",
+    "name": "Esaslı tadilat · PAİY 33470",
+    "stages": [
+      {
+        "id": "paiy-33470-tadilat-1",
+        "name": "Ruhsat gerekliliği"
+      },
+      {
+        "id": "paiy-33470-tadilat-2",
+        "name": "Plan ve güvenlik"
+      },
+      {
+        "id": "paiy-33470-tadilat-3",
+        "name": "Muvafakat ve revizyon"
+      },
+      {
+        "id": "paiy-33470-tadilat-4",
+        "name": "Başvuru"
+      },
+      {
+        "id": "paiy-33470-tadilat-5",
+        "name": "Tadilat ruhsatı kontrolü"
+      }
+    ]
+  },
+  {
+    "id": "paiy-33470-iskan",
+    "name": "İskân · PAİY 33470",
+    "stages": [
+      {
+        "id": "paiy-33470-iskan-1",
+        "name": "Tamamlanma ve kapsam"
+      },
+      {
+        "id": "paiy-33470-iskan-2",
+        "name": "Rapor ve ekler"
+      },
+      {
+        "id": "paiy-33470-iskan-3",
+        "name": "Başvuru"
+      },
+      {
+        "id": "paiy-33470-iskan-4",
+        "name": "İdare incelemesi"
+      },
+      {
+        "id": "paiy-33470-iskan-5",
+        "name": "Kullanma izni kontrolü"
+      }
+    ]
+  }
+]
